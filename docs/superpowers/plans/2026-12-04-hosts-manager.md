@@ -4,9 +4,9 @@
 
 **Goal:** Build a local hosts GUI with read-only Current and editable, prioritized, automatically applied RecordSets on six OS/architecture combinations.
 
-**Architecture:** React/TypeScript presents state from a Rust domain library and application coordinator. A separate short-lived helper validates a bounded request and writes only the fixed system hosts file after OS authorization. Durable pending transactions reconcile system writes with local configuration after interruption.
+**Architecture:** A native Rust GUI built with the user-selected longbridge/gpui-kit presents snapshots from a framework-independent Rust UI model and application coordinator. A separate short-lived helper validates a bounded request and writes only the fixed system hosts file after OS authorization. Durable pending transactions reconcile system writes with local configuration after interruption.
 
-**Tech Stack:** Tauri 2, React, TypeScript, Vite; Rust, serde/serde_json, SHA-256; standard OS authorization and filesystem APIs; Vitest/Testing Library and Rust tests.
+**Tech Stack:** Rust 1.100.1 or newer; user-selected https://github.com/longbridge/gpui-kit (exact package/revision/API still unverified); serde/serde_json, SHA-256; standard OS authorization and filesystem APIs; Cargo tests, Clippy, and native GUI tests after upstream integration.
 
 **Spec:** `docs/superpowers/specs/2026-12-04-hosts-manager-design.md`
 
@@ -14,7 +14,7 @@
 
 - Rust 最低编译版本为 **1.100.1**，支持使用该版本或更高版本编译；所有 Rust Cargo 包声明 `rust-version = "1.100.1"`，CI 覆盖该最低版本及较新的 stable 工具链。
 
-- 使用 Tauri 2 构建本地 hosts 管理 GUI，采用 React、TypeScript 前端与 Rust 后端。
+- 使用用户指定的 https://github.com/longbridge/gpui-kit 构建 Rust 原生 GUI，不再使用 WebView 或 JavaScript 界面；准确 crate/API/平台支持必须从上游源码核实，不能擅自替换相近名称的库。
 - 支持 Windows、Linux、macOS（darwin），各自支持 amd64（x86_64）与 arm64（aarch64），共六个组合。
 - GUI 始终以普通用户权限运行。
 - 不安装常驻特权服务。
@@ -28,63 +28,60 @@
 
 ## Environment and evidence
 
-Initial checkout has only the approved design, committed as `2e708f0`; no application exists. Host is Darwin arm64, with Rust 1.100.1 and Node 26.3.0. Official-site HTTP probes failed DNS on 2026-12-04. No cached Tauri source was found in the inspected Cargo registries. Continue independent domain implementation and record dependency-fetch failures; do not substitute a mock browser app for a verified native release.
+Framework change is explicitly authorized by the user. Tasks 1–3 have source-review approval and 56 passing core tests through commit `236f777`. Task 4 is in progress and remains independent of GUI choice. Existing code contains no framework-specific GUI implementation to migrate.
 
-Official references to retrieve when reachable:
+Host: Darwin arm64, rustc 1.100.1. Fresh GitHub web/raw/API attempts fail before HTTP response; no cached gpui-kit source was found. Exact repository redirects, package name, version, API, MSRV, renderer, platform support and packaging are unverified. Do not claim all six GUI targets are supported by upstream until evidence exists. Rust state/worker/helper work can proceed independently; concrete GPUI calls cannot be invented.
 
-- https://v2.tauri.app/start/prerequisites/
-- https://v2.tauri.app/distribute/
-- https://v2.tauri.app/distribute/windows-installer/
-- https://v2.tauri.app/distribute/debian/
-- https://v2.tauri.app/distribute/macos-application-bundle/
+Upstream references:
+
+- https://github.com/longbridge/gpui-kit — user-selected source, not successfully retrieved.
 - https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shellexecuteexw
 - https://www.freedesktop.org/software/polkit/docs/latest/pkexec.1.html
 - https://developer.apple.com/library/archive/documentation/LanguagesUtilities/Conceptual/MacAutomationScriptingGuide/CallCommandLineUtilities.html
 
-Local primary evidence: `/System/Library/ScriptingAdditions/StandardAdditions.osax/Contents/Resources/StandardAdditions.sdef:552` defines `do shell script`; line 555 defines `administrator privileges`. Its documentation points to Apple Technical Note TN2065. ServiceManagement's modern daemon APIs are not selected because this product explicitly excludes installing a privileged service. macOS uses a static AppleScript and `quoted form of` for executable/request arguments; no hosts content enters shell source.
+Local macOS evidence: `/System/Library/ScriptingAdditions/StandardAdditions.osax/Contents/Resources/StandardAdditions.sdef:552` defines `do shell script`; line 555 defines `administrator privileges`. Use a static script and quoted argv; no hosts content in shell source. Core Windows store ACL bindings were checked against cached upstream Go x/sys source, but Windows compilation/runtime remains unavailable.
 
 ## File map and stable contracts
 
-Keep the independently testable Rust library outside the Tauri package so offline domain tests do not resolve Tauri dependencies.
+Keep domain, platform, and UI-state packages independent of the GUI package so offline tests do not resolve gpui-kit's graphics dependencies.
 
 ```text
-crates/hosts-core/                 # standalone Cargo package
+crates/hosts-core/                 # parsed records, persistence, transactional service
   src/{lib,model,parse,merge,store,service,error}.rs
   tests/{parse,merge,store,service}.rs
-crates/hosts-helper/               # fixed-target elevated executable
-  src/{main,protocol,replace}.rs
-  tests/{protocol,replace}.rs
+crates/hosts-helper/               # fixed-target elevated executable + shared protocol
+  src/{lib,main,protocol,replace}.rs and focused OS modules/tests
 crates/hosts-platform/             # independently testable authorization adapters
   src/lib.rs and focused OS modules/tests
-src-tauri/
-  Cargo.toml, build.rs, tauri.conf.json, capabilities/default.json
-  src/{lib,main,commands,platform}.rs
-src/
-  main.tsx, App.tsx, styles.css
-  api.ts, types.ts
-  components/{Sidebar,RecordEditor,CurrentView,ConfirmDialog}.tsx
-  tests/{App,editor}.test.tsx
-scripts/{build-helper,verify-target}.mjs
+crates/hosts-ui/                   # framework-independent Rust interaction state
+  src/{lib,session,worker}.rs
+  tests/{session,worker}.rs
+crates/hosts-desktop/              # actual gpui-kit application, after upstream gate
+  Cargo.toml
+  src/{main,app,sidebar,editor,current,dialogs,paths}.rs
+  assets/ and native tests as required by verified upstream APIs
+crates/xtask/                      # std-only Rust build/package tooling
+  Cargo.toml, src/main.rs
 .github/workflows/verify.yml
-docs/{platform-validation,development}.md
+docs/{platform-validation,development,gpui-kit-integration}.md
 README.md
 ```
 
-Use serde camelCase wire properties. Domain exports: `RecordSet { id: String, name: String, content: String, enabled: bool }`, `Config { version: u32, revision: u64, sets: Vec<RecordSet>, applied_digest: String }` (vector order is priority); `Diagnostic { set_id: String, line: usize, message: String }`; `Origin { set_id: String, line: usize }`; `MergeResult { content: String, overrides: Vec<Override> }`, where `Override { domain: String, winner: Origin, loser: Origin }`. `AppError` carries a stable code and human-readable message, with diagnostics when relevant. IDs are opaque strings generated by the coordinator, never paths.
+Use serde camelCase wire properties. Domain exports: `RecordSet { id: String, name: String, content: String, enabled: bool }`, `Config { version: u32, revision: u64, sets: Vec<RecordSet>, applied_digest: String }` (vector order is priority); `Diagnostic { set_id: String, line: usize, message: String }`; `Origin { set_id: String, set_name: String, line: usize, ip: String }`; `MergeResult { content: String, overrides: Vec<Override> }`, where `Override { domain: String, winner: Origin, loser: Origin }`. `AppError` carries a stable code and human-readable message, with diagnostics when relevant. IDs are opaque strings generated by the coordinator, never paths.
 
 Parsing API: `parse(set: &RecordSet) -> Result<ParsedSet, Vec<Diagnostic>>`. `ParsedSet` owns parsed lines, with each record retaining its line number, parsed `std::net::IpAddr`, domain aliases and comment. Merging API: `merge(sets: &[RecordSet]) -> Result<MergeResult, Vec<Diagnostic>>`. Disabled sets are ignored by merge; explicit save validates the edited Set even when disabled.
 
 Storage API: `Store::open(dir: PathBuf) -> Result<Store, AppError>`, `load() -> Result<Option<Config>, AppError>`, `initialize(raw_hosts: &[u8]) -> Result<Config, AppError>`, `save(config: &Config)`, `save_pending(tx: &Pending)`, `load_pending() -> Result<Option<Pending>, AppError>`, `clear_pending()`. All fallible methods return `Result<_, AppError>`. `Pending { before: Config, candidate: Config, before_digest: String, target_digest: String, target_content: String }`. `digest(bytes: &[u8]) -> String` is SHA-256 hex, never a process-local hash.
 
-Coordinator boundary: `HostsAccess` provides `read() -> Result<Vec<u8>, AppError>` and `apply(expected_digest: &str, content: &str) -> Result<(), AppError>`; `Service<H: HostsAccess>` owns Store and H. `Service::open(store, hosts) -> Result<Self, AppError>`, `snapshot(&mut self) -> Result<Snapshot, AppError>`, `change(&mut self, change: Change) -> Result<Snapshot, AppError>`. `Snapshot { config: Config, current: String, status: SyncStatus, overrides: Vec<Override> }`; status is `synced | externalChange | recoveryRequired`. Read failures return structured errors while the UI retains and marks its prior snapshot stale.
+Coordinator boundary: `HostsAccess` provides `read() -> Result<Vec<u8>, AppError>` and `apply(expected_digest: &str, content: &str) -> Result<(), AppError>`; `Service<H: HostsAccess>` owns Store and H. `Service::open(store, hosts) -> Result<Self, AppError>`, `snapshot(&mut self) -> Result<Snapshot, AppError>`, `change(&mut self, command: CommandEnvelope) -> Result<Snapshot, AppError>`. `Snapshot { config: Config, current: String, status: SyncStatus, overrides: Vec<Override>, diagnostics: Vec<Diagnostic> }`; status is `synced | externalChange | recoveryRequired`. Read failures return structured errors while the UI retains and marks its prior snapshot stale.
 
-`Change` is a tagged enum: `Create { name }`, `Rename { id, name }`, `Save { id, content }`, `Toggle { id, enabled, confirm_empty }`, `Delete { id, confirm_empty }`, `Reorder { ids }`, `Reapply { confirm_empty }`, `ImportExternal { name }`. For save/reorder paths that would empty mappings, return `empty_confirmation_required` and allow an explicit confirmation parameter on the command envelope. All calls carry expected revision to reject stale UI commands. Deletion confirmation is UI-only; empty-output confirmation is also enforced in the coordinator. These command-envelope fields apply uniformly, rather than duplicate confirmation rules per action.
+`Change` is a tagged enum: `Create { name }`, `Rename { id, name }`, `Save { id, content }`, `Toggle { id, enabled }`, `Delete { id }`, `Reorder { ids }`, `Reapply`, `ImportExternal { name }`. `CommandEnvelope { expected_revision, confirm_empty, change }` owns revision/confirmation fields exclusively; variant-local unknown fields are rejected. For save/reorder paths that would empty mappings, return `empty_confirmation_required` and allow an explicit confirmation parameter on the command envelope. All calls carry expected revision to reject stale UI commands. Deletion confirmation is UI-only; empty-output confirmation is also enforced in the coordinator. These command-envelope fields apply uniformly, rather than duplicate confirmation rules per action.
 
 ## Task 1: Hosts domain and deterministic priority merge
 
 **Files:** Create `.gitignore`, `crates/hosts-core/Cargo.toml`, `src/{lib,model,parse,merge,error}.rs` under hosts-core, and `tests/{parse,merge}.rs`.
 
-**Interfaces:** Produces the domain types, `parse`, `merge`, and `digest` contracts above. No file I/O or Tauri dependency. Dependency versions must be real available versions with a generated lockfile; do not invent lockfile checksums.
+**Interfaces:** Produces the domain types, `parse`, `merge`, and `digest` contracts above. No file I/O or GUI-framework dependency. Dependency versions must be real available versions with a generated lockfile; do not invent lockfile checksums.
 
 - [ ] Write integration tests before the implementation. A representative exact assertion:
 
@@ -188,9 +185,9 @@ return fresh Snapshot
 
 ## Task 4: Restricted helper and on-demand platform authorization
 
-Implementation refinement: place `SystemHosts` and authorization adapters in the standalone `crates/hosts-platform` package so their tests do not require unavailable Tauri dependencies. Export `SystemHosts::new(helper_path: PathBuf) -> Result<Self, AppError>` and implement `HostsAccess`; resolve the target internally. Task 5 imports this package. The helper crate may expose its typed request protocol through `src/lib.rs` for reuse. All packages use Rust 1.100.1 or newer.
+Implementation refinement: place `SystemHosts` and authorization adapters in the standalone `crates/hosts-platform` package so their tests do not require unavailable GUI dependencies. Export `SystemHosts::new(helper_path: PathBuf) -> Result<Self, AppError>` and implement `HostsAccess`; resolve the target internally. Task 5 imports this package. The helper crate may expose its typed request protocol through `src/lib.rs` for reuse. All packages use Rust 1.100.1 or newer.
 
-**Files:** Create `crates/hosts-helper/{Cargo.toml,src/main.rs,src/protocol.rs,src/replace.rs,tests/protocol.rs,tests/replace.rs}`, `src-tauri/src/platform.rs`, `scripts/build-helper.mjs`, `docs/platform-validation.md`.
+**Files:** Create `crates/hosts-helper/{Cargo.toml,src/main.rs,src/protocol.rs,src/replace.rs,tests/protocol.rs,tests/replace.rs}`, `crates/hosts-platform`, `crates/xtask/{Cargo.toml,src/main.rs}`, `docs/platform-validation.md`.
 
 **Interfaces:** Helper request `{ version: 1, expectedDigest: string, targetDigest: string, content: string }`; no target path or shell command field. CLI accepts only `apply-hosts --request <absolute file>`. Structured result includes `code` and `message`; helper exit success is not sufficient without coordinator readback. `SystemHosts` implements HostsAccess from Task 3.
 
@@ -209,76 +206,91 @@ end run
 ```
 
 - [ ] Implement Windows ShellExecuteExW with `runas`, `SEE_MASK_NOCLOSEPROCESS`, fixed helper executable, correctly quoted `apply-hosts --request` arguments, wait and exit-code capture, close process handles. Use GetSystemDirectoryW for the hosts path and report cancellation distinctly. Read official SDK/package definitions before implementing unfamiliar bindings; if absent, record blocker rather than fabricate API signatures.
-- [ ] Build helper for the selected target and place it in Tauri's externalBin target-suffixed layout. Test argv quoting for spaces, apostrophes and Unicode without elevation; test replacement against temp paths only. Verify helper packaging from a built bundle. Record native OS authorization/write smoke checks as not run unless actually performed with authorization.
+- [ ] Build helper for the selected target using the std-only Rust xtask and place it at `dist/bin/<target>/hosts-helper[.exe]`, ready to ship alongside the native desktop executable. Test argv quoting for spaces, apostrophes and Unicode without elevation; test replacement against temp paths only. Verify helper packaging from a built bundle. Record native OS authorization/write smoke checks as not run unless actually performed with authorization.
 - [ ] Commit `feat: add restricted hosts helper and platform elevation`; require independent security/spec/quality review before wiring real apply into GUI.
 
-## Task 5: Tauri application bridge and bootable desktop shell
+## Task 5: Rust UI state and serial background service boundary
 
-**Files:** Create root `package.json`, `index.html`, TypeScript/Vite configuration, `src/main.tsx`, `src/types.ts`, `src/api.ts`; create `src-tauri/{Cargo.toml,build.rs,tauri.conf.json,capabilities/default.json,src/lib.rs,src/main.rs,src/commands.rs}`. Modify build-helper script integration.
+**Files:** Create `crates/hosts-ui/{Cargo.toml,src/lib.rs,src/session.rs,src/worker.rs,tests/session.rs,tests/worker.rs}`. No GUI framework dependency in this package.
 
-**Interfaces:** Tauri commands `get_snapshot` and `apply_change` return Snapshot or structured AppError; apply_change receives the command envelope from Task 3. Frontend `Api { snapshot(): Promise<Snapshot>; change(command: CommandEnvelope): Promise<Snapshot> }` delegates via `invoke` to those commands. No browser fallback claims real application.
+**Interfaces:** Consume actual hosts-core `Snapshot`, `AppError`, `Change`, `CommandEnvelope`, `Service<H>` and `HostsAccess`. Produce `Selection::Current | RecordSet(String)`; `Session` tracks selection, committed snapshot, drafts, busy request token, stale-read state and confirmation intent. `Worker<H>` owns the Service on a background thread, serializes typed requests and emits typed results. UI model does not duplicate parsing or merging.
 
-- [ ] Write command tests using fake HostsAccess for errors/revision and serialization roundtrips, then run focused RED. Keep the domain package independently compilable.
-- [ ] Retrieve Tauri 2 crate/JS docs or inspect downloaded source before wiring Builder/setup/manage/commands. Use `std::sync::Mutex<Service<SystemHosts>>` and background blocking execution for filesystem/elevation work so the main UI thread stays responsive. Serialize all operations; no parallel privilege prompts.
-- [ ] Initialize Store using Tauri's user app-data directory. Register only the two custom commands. Capabilities permit only the needed window close handling; no generic shell, filesystem or unrestricted invoke plugin. Configure local bundled assets and a restrictive CSP, no remote page navigation.
+- [ ] Write state tests before code. A minimal required behavior example (test fixture constructs the actual public Snapshot fields):
 
-```ts
-import { invoke } from '@tauri-apps/api/core';
-import type { Api, Snapshot, CommandEnvelope } from './types';
-export const api: Api = {
-  snapshot: () => invoke<Snapshot>('get_snapshot'),
-  change: (command: CommandEnvelope) => invoke<Snapshot>('apply_change', { command }),
-};
+```rust
+let mut session = Session::new(snapshot);
+session.select(Selection::RecordSet("local".into())).unwrap();
+session.edit("127.0.0.2 example.test\n".into()).unwrap();
+let command = session.begin_save().unwrap();
+assert_eq!(command.expected_revision, 0);
+assert!(session.is_busy());
+session.complete(Err(AppError::new("authorization_cancelled", "cancelled")), None);
+assert_eq!(session.draft("local"), Some("127.0.0.2 example.test\n"));
+assert_eq!(session.snapshot().config.revision, 0);
 ```
 
-- [ ] Configure npm scripts `dev`, `build`, `typecheck`, `test`, `tauri`; build script typechecks before Vite. Verify installed APIs and actual versions, generate lockfiles through package managers only. Root scripts must expose helper build before `tauri dev/build`.
-- [ ] Run `npm run typecheck`, `npm run build`, and `cargo check --manifest-path src-tauri/Cargo.toml`. If fetching is blocked, retain explicit unverified status and continue independent source tasks only where APIs can be established.
-- [ ] Commit `feat: connect Tauri desktop commands to hosts service`; task review.
+- [ ] Run `cargo test --manifest-path crates/hosts-ui/Cargo.toml --offline` and capture missing API RED. Implement `Session::new(Snapshot)`, `select(Selection) -> Result<(), AppError>`, `edit(String)`, `begin_save() -> Result<CommandEnvelope, AppError>`, `complete(Result<Snapshot, AppError>, Option<Snapshot>)`, `draft(&str) -> Option<&str>`, `snapshot() -> &Snapshot`, and `is_busy() -> bool`. Editing Current must return a read-only error. Dirty selection changes require an explicit save/discard/cancel path; no optimistic committed configuration.
 
-## Task 6: RecordSet editor, Current and guarded UI interactions
+- [ ] Add command preparation and confirmation APIs for create/rename/toggle/delete/reorder/reapply/import. Deletion and empty-output confirmations are explicit; empty confirmation retries preserve exact intent and refresh the revision rather than approve unrelated actions. Preserve error diagnostics and invalid-import raw draft. Refresh failure retains last Current but marks it stale; failed apply uses any freshly observed snapshot to reflect actual disk while keeping unsaved text.
 
-**Files:** Create `src/App.tsx`, `src/styles.css`, components from file map, `src/tests/{App,editor}.test.tsx`, and test setup/config.
+- [ ] Keep commands in the existing Rust domain types, not a parallel JSON/JavaScript model:
 
-**Interfaces:** Consumes Api and Snapshot; App accepts an injectable `api` for tests only, defaulting to real Tauri API. UI keeps draft strings separately from config. UI never duplicates parsing/merge decisions.
-
-- [ ] Write Testing Library tests for Current readOnly, disabled Set save, Ctrl/Cmd+S, cancellation retaining draft, successful toggle replacement, drag reorder, dirty navigation, deletion confirmation and stale-read banner. Example:
-
-```tsx
-render(<App api={fixtureApi} />);
-const current = await screen.findByRole('textbox', { name: 'Current hosts' });
-expect(current).toHaveAttribute('readonly');
-expect(current).toHaveValue('127.0.0.1 localhost\n');
-```
-
-- [ ] Run UI tests for RED. Implement two-column layout with fixed Current entry, Set list, switches, new/rename/delete controls and prioritized reorder. Use a textarea with synchronized line-number gutter and error list linked to line selection; avoid a heavy code editor dependency. Provide keyboard-accessible move-up/down alongside drag-and-drop.
-- [ ] Implement save toolbar, dirty indicator, error line selection, override list with source, and busy state. Disabled Set save updates storage only; active saves call apply_change. Display success only from returned Snapshot. On error preserve draft, refresh disk state as appropriate, and restore committed controls.
-
-```ts
-async function commit(command: CommandEnvelope) {
-  setBusy(true);
-  try {
-    const next = await api.change(command);
-    setSnapshot(next);
-    setError(null);
-  } catch (error) {
-    setError(normalizeAppError(error));
-  } finally {
-    setBusy(false);
-  }
+```rust
+CommandEnvelope {
+    expected_revision: self.snapshot.config.revision,
+    confirm_empty: false,
+    change: Change::Save { id, content },
 }
 ```
 
-- [ ] Implement dirty save/discard/cancel when selecting another Set or closing window. In close handler prevent close only while a draft/operation needs resolution, avoid reentrant confirmation, then destroy/close through the permitted window API. Focus/manual refresh updates Current while preserving drafts. External-change panel exposes import and reapply with clear explanation that import does not disable other Sets.
-- [ ] Confirm empty-output errors through a specific modal and retry using a fresh revision; never silently accept deletion or empty apply. Announce status accessibly; switches/buttons have labels, keyboard focus is visible, editor content never renders as HTML.
-- [ ] Run UI tests, typecheck/build; inspect desktop layout if runnable and report inability otherwise. Commit `feat: implement record set management desktop interface`; task review.
+- [ ] Implement the background boundary with standard Rust channels. Requests carry a monotonically increasing UI request ID; results echo it. A single worker serializes Service initialization, snapshot and change calls. On a change failure attempt a fresh snapshot and return both the original error and optional observed state; do not mask failure if refresh also fails.
 
-## Task 7: Six-target packaging, documentation and final verification
+```rust
+pub enum Request {
+    Refresh { id: u64 },
+    Change { id: u64, command: CommandEnvelope },
+    Stop,
+}
+pub struct Response {
+    pub id: u64,
+    pub result: Result<Snapshot, AppError>,
+    pub observed: Option<Snapshot>,
+}
+```
 
-**Files:** Create `.github/workflows/verify.yml`, `scripts/verify-target.mjs`, `README.md`, `docs/development.md`; update `docs/platform-validation.md`, Tauri bundle config and package scripts.
+- [ ] Use a temporary Store and in-memory Send-capable HostsAccess to test request order, busy rejection, stale-result rejection, cancellation preserving draft, successful commit clearing only saved drafts, read failure stale indication, immutable Current, delete/empty/dirty confirmation and shutdown. Do not access real hosts or require a display server.
+- [ ] Run focused tests, full package tests, fmt and Clippy; commit `feat: add native UI state and background service worker`; independent review.
 
-**Interfaces:** Consumes complete app and helper build; produces CI source and honest platform evidence table. No remote CI run, signing or publication is implied by writing the workflow.
+## Task 6: Verified gpui-kit application integration
 
-- [ ] Add an explicit native CI matrix for these target triples:
+**Current gate:** BLOCKED on retrieving the selected upstream source. This is an external evidence blocker, not permission waiting. Implement no guessed GPUI imports, dependency versions or window APIs. Continue Tasks 4/5 and framework-independent Task 7 checks while source is unavailable.
+
+**Files after gate:** `crates/hosts-desktop/Cargo.toml`, `src/{main,app,sidebar,editor,current,dialogs,paths}.rs`, upstream-required assets/native tests, `docs/gpui-kit-integration.md`.
+
+**Interfaces:** Native view owns Session; native event handlers submit existing typed requests to Worker and apply matching responses on the UI thread. GUI never performs privileged writes, duplicates merge decisions or sends generic executable paths.
+
+- [ ] Retrieve exactly the user-selected repository or a user-provided local checkout; establish canonical identity before substituting any package. For a network-enabled environment:
+
+```sh
+git clone --depth 1 https://github.com/longbridge/gpui-kit .cache/gpui-kit
+git -C .cache/gpui-kit rev-parse HEAD
+cargo metadata --manifest-path .cache/gpui-kit/Cargo.toml --no-deps --format-version 1
+```
+
+- [ ] Record actual repository identity/redirect, package and import names, pinned version/commit, Rust compatibility, license/resource requirements, examples and platform CI evidence in `docs/gpui-kit-integration.md`. Select an upstream version verified to compile with Rust 1.100.1; do not silently raise the user-approved minimum or drop a platform. If no compatible supported version exists, report the concrete incompatibility.
+- [ ] Use the upstream minimal application example as the API reference for lifecycle/window creation, widgets, event subscriptions, background/UI dispatch and close interception. Then replace this gate section with exact source-backed dependency/API steps and code before dispatching framework-specific implementation. The currently unavailable APIs are deliberately not presented as executable examples.
+- [ ] Implement the approved two-column layout: fixed Current; prioritized RecordSets with switches, drag and keyboard reorder; right-hand read-only Current or editable multiline hosts source with line numbers, diagnostics and override provenance. Connect all callbacks to reviewed Session/Worker APIs.
+- [ ] Support Ctrl/Cmd+S, dirty save/discard/cancel on selection/close, busy state during authorization, delete/empty confirmations, focus/manual refresh and explicit external import/reapply. Apply results only on the GUI thread; keep responsiveness while elevation waits.
+- [ ] Resolve private application data directories using documented native conventions and internal code, never user-editable command paths. Resolve helper beside the packaged executable with an explicit development layout; bundle required fonts/icons/assets according to actual upstream guidance.
+- [ ] Run native compile, upstream-supported GUI tests and real window smoke checks. Report missing display/GPU/OS environment honestly. Commit only after source review; no simulated browser frontend as a substitute.
+
+## Task 7: Rust-only six-target verification and native packaging
+
+**Files:** `.github/workflows/verify.yml`, `crates/xtask/src/main.rs`, `README.md`, `docs/development.md`, `docs/platform-validation.md`, native package manifests/resources after upstream gate.
+
+**Interfaces:** Build core/helper/platform/UI state independently; native GUI is a separate explicit gate. Produced artifact layout places the desktop executable, fixed helper and required assets together. Do not report a helper-only archive as the GUI product.
+
+- [ ] Define native verification for these six target triples:
 
 ```text
 x86_64-pc-windows-msvc
@@ -289,14 +301,25 @@ x86_64-apple-darwin
 aarch64-apple-darwin
 ```
 
-- [ ] Use documented GitHub-hosted runner labels where confirmed, otherwise explicit self-hosted OS/architecture labels with provisioning instructions. Linux baseline is Ubuntu 24.04 with WebKitGTK 4.1 development dependencies. Windows ARM64 packaging is a separate target, not an x64 installer labeled ARM. macOS gets separate architecture artifacts. Verify installer format support from retrieved Tauri documentation before claiming the matrix runnable; record any unresolved target as blocked, not skipped-success.
-- [ ] Each job installs prerequisites, installs locked npm/Cargo dependencies, tests core/helper/frontend, builds the target-matched helper, then builds and uploads desktop artifacts. Use `fail-fast: false`; no release upload or secrets required. Verify target string in helper/artifact paths with the verification script and reject mismatches.
-- [ ] Document startup commands, editing/saving behavior, priority, Local initialization, recovery files, external import semantics, elevation prompts, supported distro baseline and DNS-cache limitation. Document development sandbox fixtures separately from real system writes.
-- [ ] Run `cargo fmt --manifest-path crates/hosts-core/Cargo.toml --check`, package tests and Clippy for core/helper, `npm test`, `npm run typecheck`, `npm run build`, Tauri check/build as available. Use exact command outputs to populate the evidence table: OS/arch, compile, bundle, launch, authorize, write/readback, cancellation and restoration.
-- [ ] Submit a whole-branch independent review; fix important findings and rerun only affected checks. Do not mark task/application complete if native dependencies or safety-critical adapters remain unverified. Commit `ci: add six-target verification and usage documentation` and report delivered artifacts plus concrete remaining limitations.
+- [ ] Test Rust 1.100.1 baseline and newer stable. Use verified hosted runner labels or explicitly documented self-hosted OS/architecture labels. Record native versus cross-compilation; neither proves runtime authorization behavior.
+- [ ] Core/helper/platform/hosts-ui checks run using locked Cargo dependencies, package tests, fmt and Clippy. Once Task 6 is implemented, desktop compile and bundle checks are mandatory rather than silently skipped. Missing GUI source/dependency support keeps the desktop delivery status blocked.
+- [ ] Use the std-only Rust xtask for helper builds and target checks, with target allowlist and native executable suffix. Example:
 
-## Coverage and plan review
+```sh
+cargo run --manifest-path crates/xtask/Cargo.toml -- helper --target aarch64-apple-darwin --release
+cargo test --manifest-path crates/hosts-core/Cargo.toml --locked
+cargo test --manifest-path crates/hosts-helper/Cargo.toml --locked
+cargo test --manifest-path crates/hosts-platform/Cargo.toml --locked
+cargo test --manifest-path crates/hosts-ui/Cargo.toml --locked
+```
 
-Spec sections 1/7 map to Tasks 1–7; initialization and persistence to Task 2; parsing/priority to Task 1; UI to Task 6; elevation/write safety to Task 4; transaction/recovery/external changes to Task 3; platform validation to Task 7. Task 5 integrates the boundaries without duplicating domain decisions.
+- [ ] Populate native GUI prerequisite and packaging commands from verified gpui-kit docs, not the removed web framework. Linux baseline remains explicitly documented; window system/GPU/native library requirements must come from actual upstream source. macOS and Windows packages include the same-architecture helper.
+- [ ] Document user workflows, Local import/backup, priority, saved versus applied state, recovery, external changes, permission prompts and DNS-cache limitations. Development instructions use Rust/Cargo; no JavaScript runtime is needed for the selected architecture.
+- [ ] Evidence table columns: OS/arch, Rust version, core/helper/platform/UI-state tests, GUI compile, bundle, launch, authorize, write/readback, cancel/recovery. Record not-run/blocked with actual reason; no release, signing, push or real hosts modification is implied.
+- [ ] Complete independent whole-branch review and focused fix/recheck. Final delivery names implemented and verified artifacts separately from GPUI/upstream/OS gaps.
 
-Task order is sequential for mutations. Task 4 can encounter platform API/dependency blockers; finish independent domain and UI source work where grounded, but do not label blocked native integration complete. Current implementation stop condition is all task reviews passed and checks executed, or a documented environment/authority blocker with no remaining meaningful safe progress.
+## Coverage and execution status
+
+Tasks 1–3 are implemented and independently reviewed (56 core tests). Task 4 continues without a GUI dependency. Task 5 supplies native interaction semantics testable offline; Task 6 is the actual gpui-kit GUI integration and cannot be replaced by that model. Task 7 covers all six target goals and records separate build/run evidence.
+
+User explicitly authorized the framework correction and continued development. Update documents and implementation without another architecture approval round. Stop only when verified complete or no meaningful safe work remains under an explicit external blocker. Preserve successful work; do not fabricate upstream compatibility or working GUI artifacts.
