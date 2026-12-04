@@ -1,0 +1,214 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_TARGET_DIR: ${{ github.workspace }}/target
+
+jobs:
+  independent-packages:
+    name: Independent packages / ${{ matrix.target }} / Rust ${{ matrix.toolchain }}
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ["1.100.1", stable]
+        target:
+          - x86_64-pc-windows-msvc
+          - aarch64-pc-windows-msvc
+          - x86_64-unknown-linux-gnu
+          - aarch64-unknown-linux-gnu
+          - x86_64-apple-darwin
+          - aarch64-apple-darwin
+        include:
+          - target: x86_64-pc-windows-msvc
+            runner: [self-hosted, my-hosts-windows-x64]
+          - target: aarch64-pc-windows-msvc
+            runner: [self-hosted, my-hosts-windows-arm64]
+          - target: x86_64-unknown-linux-gnu
+            runner: [self-hosted, my-hosts-linux-x64]
+          - target: aarch64-unknown-linux-gnu
+            runner: [self-hosted, my-hosts-linux-arm64]
+          - target: x86_64-apple-darwin
+            runner: [self-hosted, my-hosts-macos-x64]
+          - target: aarch64-apple-darwin
+            runner: [self-hosted, my-hosts-macos-arm64]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust ${{ matrix.toolchain }}
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.toolchain }}
+          targets: ${{ matrix.target }}
+          components: rustfmt, clippy
+      - name: Record compiler
+        run: rustc --version --verbose
+      - name: Format independent packages and xtask
+        shell: bash
+        run: |
+          set -euo pipefail
+          for manifest in \
+            crates/hosts-core/Cargo.toml \
+            crates/hosts-helper/Cargo.toml \
+            crates/hosts-platform/Cargo.toml \
+            crates/hosts-ui/Cargo.toml \
+            crates/xtask/Cargo.toml
+          do
+            cargo fmt --manifest-path "$manifest" --check
+          done
+      - name: Test independent packages with locked dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          for manifest in \
+            crates/hosts-core/Cargo.toml \
+            crates/hosts-helper/Cargo.toml \
+            crates/hosts-platform/Cargo.toml \
+            crates/hosts-ui/Cargo.toml
+          do
+            cargo test --manifest-path "$manifest" --locked --target "${{ matrix.target }}"
+          done
+          cargo test --manifest-path crates/xtask/Cargo.toml --locked
+      - name: Clippy independent packages with locked dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          for manifest in \
+            crates/hosts-core/Cargo.toml \
+            crates/hosts-helper/Cargo.toml \
+            crates/hosts-platform/Cargo.toml \
+            crates/hosts-ui/Cargo.toml
+          do
+            cargo clippy --manifest-path "$manifest" --locked --target "${{ matrix.target }}" --all-targets -- -D warnings
+          done
+          cargo clippy --manifest-path crates/xtask/Cargo.toml --locked --all-targets -- -D warnings
+
+  desktop-and-native-stage:
+    name: Mandatory desktop / ${{ matrix.target }} / Rust ${{ matrix.toolchain }}
+    strategy:
+      fail-fast: false
+      matrix:
+        toolchain: ["1.100.1", stable]
+        target:
+          - x86_64-pc-windows-msvc
+          - aarch64-pc-windows-msvc
+          - x86_64-unknown-linux-gnu
+          - aarch64-unknown-linux-gnu
+          - x86_64-apple-darwin
+          - aarch64-apple-darwin
+        include:
+          - target: x86_64-pc-windows-msvc
+            runner: [self-hosted, my-hosts-windows-x64]
+            stage: dist/stage/x86_64-pc-windows-msvc
+          - target: aarch64-pc-windows-msvc
+            runner: [self-hosted, my-hosts-windows-arm64]
+            stage: dist/stage/aarch64-pc-windows-msvc
+          - target: x86_64-unknown-linux-gnu
+            runner: [self-hosted, my-hosts-linux-x64]
+            stage: dist/stage/x86_64-unknown-linux-gnu
+          - target: aarch64-unknown-linux-gnu
+            runner: [self-hosted, my-hosts-linux-arm64]
+            stage: dist/stage/aarch64-unknown-linux-gnu
+          - target: x86_64-apple-darwin
+            runner: [self-hosted, my-hosts-macos-x64]
+            stage: dist/stage/x86_64-apple-darwin
+          - target: aarch64-apple-darwin
+            runner: [self-hosted, my-hosts-macos-arm64]
+            stage: dist/stage/aarch64-apple-darwin
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust ${{ matrix.toolchain }}
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ matrix.toolchain }}
+          targets: ${{ matrix.target }}
+          components: rustfmt, clippy
+      - name: Format desktop source
+        run: cargo fmt --manifest-path crates/hosts-desktop/Cargo.toml --check
+      - name: Mandatory locked desktop unit tests
+        run: cargo test --manifest-path crates/hosts-desktop/Cargo.toml --locked --target "${{ matrix.target }}"
+      - name: Mandatory locked desktop Clippy
+        run: cargo clippy --manifest-path crates/hosts-desktop/Cargo.toml --locked --target "${{ matrix.target }}" --all-targets -- -D warnings
+      - name: Mandatory locked desktop compile
+        run: cargo build --manifest-path crates/hosts-desktop/Cargo.toml --locked --release --target "${{ matrix.target }}"
+      - name: Build same-target helper
+        if: matrix.toolchain == 'stable'
+        run: cargo run --manifest-path crates/xtask/Cargo.toml --locked -- helper --target "${{ matrix.target }}" --release
+      - name: Derive Linux runtime dependencies on the native runner
+        if: matrix.toolchain == 'stable' && runner.os == 'Linux'
+        id: linux_dependencies
+        shell: bash
+        working-directory: packaging/linux
+        run: |
+          set -euo pipefail
+          desktop="$GITHUB_WORKSPACE/target/${{ matrix.target }}/release/hosts-desktop"
+          helper="$GITHUB_WORKSPACE/dist/bin/${{ matrix.target }}/hosts-helper"
+          native="$(dpkg-shlibdeps -O "$desktop" "$helper")"
+          depends="${native#shlibs:Depends=}"
+          test -n "$depends"
+          test "$depends" != "$native"
+          echo "depends=$depends" >> "$GITHUB_OUTPUT"
+      - name: Stage Windows payload
+        if: matrix.toolchain == 'stable' && runner.os == 'Windows'
+        shell: pwsh
+        run: >-
+          cargo run --manifest-path crates/xtask/Cargo.toml --locked -- stage
+          --target "${{ matrix.target }}"
+          --desktop "target/${{ matrix.target }}/release/hosts-desktop.exe"
+          --helper "dist/bin/${{ matrix.target }}/hosts-helper.exe"
+          --out "${{ matrix.stage }}"
+          --version "0.1.0"
+      - name: Stage Linux payload
+        if: matrix.toolchain == 'stable' && runner.os == 'Linux'
+        shell: bash
+        run: |
+          cargo run --manifest-path crates/xtask/Cargo.toml --locked -- stage \
+            --target "${{ matrix.target }}" \
+            --desktop "target/${{ matrix.target }}/release/hosts-desktop" \
+            --helper "dist/bin/${{ matrix.target }}/hosts-helper" \
+            --out "${{ matrix.stage }}" \
+            --version "0.1.0" \
+            --linux-depends "${{ steps.linux_dependencies.outputs.depends }}"
+      - name: Stage macOS payload
+        if: matrix.toolchain == 'stable' && runner.os == 'macOS'
+        shell: bash
+        run: |
+          cargo run --manifest-path crates/xtask/Cargo.toml --locked -- stage \
+            --target "${{ matrix.target }}" \
+            --desktop "target/${{ matrix.target }}/release/hosts-desktop" \
+            --helper "dist/bin/${{ matrix.target }}/hosts-helper" \
+            --out "${{ matrix.stage }}" \
+            --version "0.1.0"
+      - name: Build and inspect unsigned macOS installer payload
+        if: matrix.toolchain == 'stable' && runner.os == 'macOS'
+        shell: bash
+        run: |
+          pkgbuild \
+            --root "${{ matrix.stage }}/root" \
+            --identifier com.my-hosts.installer \
+            --version 0.1.0 \
+            --install-location / \
+            --ownership recommended \
+            "dist/my-hosts-${{ matrix.target }}.pkg"
+          pkgutil --payload-files "dist/my-hosts-${{ matrix.target }}.pkg"
+      - name: Build Linux package without installation
+        if: matrix.toolchain == 'stable' && runner.os == 'Linux'
+        run: dpkg-deb --root-owner-group --build "${{ matrix.stage }}" "dist/my-hosts-${{ matrix.target }}.deb"
+      - name: Upload staged or native package payload
+        if: matrix.toolchain == 'stable'
+        uses: actions/upload-artifact@v4
+        with:
+          name: my-hosts-${{ matrix.target }}
+          path: |
+            ${{ matrix.stage }}
+            dist/my-hosts-${{ matrix.target }}.pkg
+            dist/my-hosts-${{ matrix.target }}.deb
+          if-no-files-found: error

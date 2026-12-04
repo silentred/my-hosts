@@ -1,48 +1,62 @@
-# Platform validation
+# Platform validation and installation contract
 
-The desktop process remains unprivileged. It writes a private, bounded request and invokes an installed, OS-protected `hosts-helper` only for one operation: `apply-hosts --request <absolute-file>`. The request has no target-path or command field. The helper chooses the system hosts path internally, validates the opened request and fixed target, performs a digest-guarded same-directory replacement, and reads the result back. The coordinator performs an independent readback before committing local state.
+Compilation, staging, package creation, installation, launch, authorization, and a hosts write are separate gates. Passing one does not imply another. Automated tests use temporary files only; they never elevate or modify the development machine's real hosts file.
 
-## Build and layout
+## Product payload
 
-Run (add `--release` for release packaging):
+`xtask stage` accepts exactly the six target triples in the validation table. Every completed stage contains all of:
 
-```sh
-cargo run --manifest-path crates/xtask/Cargo.toml -- helper --target <rust-target> --release
-```
+1. the native gpui-kit desktop executable;
+2. the same-target, short-lived `hosts-helper`;
+3. the verified gpui-kit Apache-2.0 license and Longbridge attribution.
 
-The release helper is copied to `dist/bin/<rust-target>/hosts-helper` (`hosts-helper.exe` on Windows). This is an untrusted packaging payload, not an executable location accepted by `SystemHosts`. An administrator-authorized installer must copy the exact per-target artifact to an OS-protected location, set protected ownership/permissions, and apply platform signing/notarization requirements. No service is installed and the helper remains short-lived.
+The tool checks the executable container and architecture to prevent a mixed-target payload. The check recognizes little-endian ELF64, thin little-endian Mach-O 64, and PE/COFF. It rejects truncated headers, malformed PE offsets, fat/universal Mach-O, unknown machine values, symlinks, missing files, and stale output directories. This is not signature verification or proof that either executable launches.
 
-The initial installation contract is:
+The format constants are grounded in the ELF gABI executable header (`e_machine`: AMD64 62, AArch64 183), Microsoft's PE format (`e_lfanew`, `PE\0\0`, AMD64 `0x8664`, ARM64 `0xaa64`), and the local macOS SDK's `mach-o/loader.h`, `mach/machine.h`, and `mach-o/fat.h` definitions for `MH_MAGIC_64`, `CPU_TYPE_X86_64`, `CPU_TYPE_ARM64`, and `FAT_MAGIC`. Unsupported formats fail closed.
 
-- macOS: `/Library/PrivilegedHelperTools/com.my-hosts.hosts-helper`, root-owned, mode `0755`, signed consistently with the desktop package.
-- Linux: `/usr/libexec/my-hosts/hosts-helper`, root-owned, mode `0755`; Ubuntu 24.04 `.deb` is the first packaging baseline.
-- Windows: `%ProgramFiles%\My Hosts\hosts-helper.exe`, owned by Administrators or SYSTEM with a protected DACL that grants no unprivileged writes and signed by the release publisher.
+## Installed layout and protection
 
-`SystemHosts::new` rejects a user-owned build artifact, symlink/reparse point, hardlink, unprivileged-writable helper, or unsafe ancestor chain. It stores the installed file identity and reopens/revalidates ownership, ancestor safety, and identity immediately before every authorization launch. The remaining path-to-execution interval is protected from ordinary users by the installed directory policy; native validation must still cover replacement attempts by a second process.
+Staging never installs or elevates. An authorized native installer must place the exact staged helper in the protected location below and enforce the protection before the desktop may authorize it:
+
+| Platform | Desktop | Protected helper | Installer protection gate |
+| --- | --- | --- | --- |
+| macOS | `/Applications/My Hosts.app/Contents/MacOS/my-hosts` | `/Library/PrivilegedHelperTools/com.my-hosts.hosts-helper` | root-owned, mode `0755`, signed consistently; package signing/notarization required for release |
+| Ubuntu 24.04 | `/usr/bin/my-hosts` | `/usr/libexec/my-hosts/hosts-helper` | root-owned, mode `0755`; native `.deb` ownership and dependency inspection required |
+| Windows | `%ProgramFiles%\My Hosts\my-hosts.exe` | `%ProgramFiles%\My Hosts\hosts-helper.exe` | Administrators/SYSTEM-owned protected DACL with no unprivileged write; publisher signing required |
+
+macOS staging is `root/Applications/My Hosts.app` plus `root/Library/PrivilegedHelperTools/com.my-hosts.hosts-helper`; native `pkgbuild --root ... --ownership recommended` creates an unsigned inspection package. Ubuntu staging is `usr/bin/my-hosts`, `usr/libexec/my-hosts/hosts-helper`, `usr/share/doc/my-hosts/third-party`, and `DEBIAN/control`; `dpkg-deb --root-owner-group --build` is run only on a native runner after `dpkg-shlibdeps` supplies real dependency metadata. Windows staging creates `My Hosts/` with both executables and the license. No Windows installer or ACL command is claimed until a tool and its native behavior are selected and verified.
+
+`SystemHosts::new` and the pre-authorization recheck remain the enforcement boundary for the installed helper. A user-owned build artifact, symlink/reparse point, hardlink, unsafe ancestor, writable helper, or changed file identity is rejected.
 
 ## Authorization and replacement
 
-| Platform | Authorization | Fixed hosts path | Replacement and metadata |
+| Platform | Authorization | Fixed hosts path | Replacement/readback |
 | --- | --- | --- | --- |
-| macOS | `/usr/bin/osascript` with a static AppleScript; helper and request are separate argv values and the script applies `quoted form of` | canonical system `/etc` directory plus final `hosts`, allowing the normal `/etc -> /private/etc` parent symlink but refusing a final hosts symlink | `fcopyfile(..., COPYFILE_METADATA)`, staged file flush, atomic rename, directory flush, digest readback |
-| Linux | `pkexec <helper> apply-hosts --request <request>` as a direct argv; a working polkit authentication agent is required | `/etc/hosts` | ownership/mode and every xattr (including ACL xattrs) copied through file descriptors, staged file flush, atomic rename, directory flush, digest readback |
-| Windows | `ShellExecuteExW` with verb `runas` and `SEE_MASK_NOCLOSEPROCESS`; require `WAIT_OBJECT_0`, read exit code, close handle | `GetSystemDirectoryW()/drivers/etc/hosts` | handle-bound identity/content recheck, `ReplaceFileW` with default ACL-preserving behavior and an explicit flushed stage; no unsupported write-through flag; digest readback |
+| macOS | `/usr/bin/osascript` with static AppleScript; helper and request are separately quoted argv | canonical system `/etc` directory plus `hosts` | descriptor checks, metadata copy, flushed stage, atomic rename, directory flush, digest readback |
+| Linux | `pkexec <helper> apply-hosts --request <request>`; polkit agent required | `/etc/hosts` | descriptor checks, ownership/mode/xattrs copy, flushed stage, atomic rename, directory flush, digest readback |
+| Windows | `ShellExecuteExW` with `runas`; wait for completion and inspect exit code | `GetSystemDirectoryW()/drivers/etc/hosts` | handle-bound recheck, flushed stage, `ReplaceFileW`, digest readback |
 
-The macOS and Linux request path is a mode `0700` directory containing a mode `0600`, singly-linked regular file. Windows uses a request-specific protected DACL: the originating file owner can write, builtin Administrators can read/execute but not write, and no other identity can write. This is intentionally separate from the Store's current-user-only DACL. The elevated helper opens the file and directory first, then validates their matching owner, DACL policy, link count, and that the parent handle is a real non-reparse directory, so alternate-credential UAC can read without comparing ownership to the elevated SID. The shared ACE classifier treats generic-all/write, data/append, EA, attribute, delete-child/delete, DACL, and owner rights as mutation. It excludes `INHERIT_ONLY_ACE` entries from current-object rights and fails closed on effective access-granting callback, object, callback-object, or unknown ACE layouts instead of interpreting them as ordinary allowed ACEs. Installed-helper ancestor inspection recognizes only explicit Administrators, SYSTEM, and the SID resolved by Windows for the exact `NT SERVICE\TrustedInstaller` account; arbitrary service SIDs are not trusted. Unix request opens include `O_NOFOLLOW | O_NONBLOCK`, so a substituted FIFO is opened without blocking and then rejected by descriptor metadata.
+The JSON request has no target path or command field. It is size-bounded, versioned, strict about unknown fields, and carries expected/current digests. The helper chooses the fixed target, validates hosts content, serializes replacement with a privileged sibling lock, maintains backup/reconciliation files, and reads back before reporting success. The coordinator performs another readback before committing local state.
 
-The helper rejects unknown JSON fields, versions other than 1, requests larger than 8 MiB, malformed SHA-256 strings, content/digest disagreement, invalid hosts content, unsafe request files, final target symlinks/reparse points, hardlinked targets, and immutable/append-only targets. The final identity and content checks use the same no-follow/open-reparse descriptor immediately before replacement. A privileged sibling lock serializes replacement and backup reconciliation. `.hosts-manager.backup` retains the last successfully replaced pre-image. `.hosts-manager.backup.next` records the active pre-image across uncertain outcomes; the next digest-guarded request validates and atomically reconciles it before proceeding, then rotates the new pre-image only after successful readback. Thus a Service-level reconciliation does not wedge later applies.
+Cancelling or denying authorization is not success. A conflicting digest, uncertain replacement, external edit, or pending transaction remains recoverable state. Successful readback does not guarantee that applications have refreshed DNS caches.
 
-Unix authorization wrappers parse the helper's structured `{code,message}` output, preserving errors such as `digest_conflict`, `recovery_required`, and `replace_uncertain`. Windows maps distinct helper exit codes because `ShellExecuteExW` does not capture output. For `pkexec`, status 126 is dismissal/cancellation and 127 is failure to obtain authorization.
+## Evidence matrix
 
-## Validation matrix
+Status is intentionally conservative as of 2026-12-04. The source-approved desktop pure tests (18 at `a07ccf5`) are not counted as GUI compilation. The self-hosted workflow describes required checks but has not supplied runner results.
 
-| Target | Compile | Argument/unit tests | Authorized hosts smoke test | Notes |
-| --- | --- | --- | --- | --- |
-| `aarch64-apple-darwin` | Native verified | Verified with temporary files only, including backup rotation/reconciliation and rejection of a user-owned helper | Not run | Current development host; installed-helper signing/authorization not exercised |
-| `x86_64-apple-darwin` | Not run | Not run | Not run | Cross target/toolchain unavailable in this task |
-| `x86_64-unknown-linux-gnu` | Not run | Source implemented; not executed | Not run | Validate first on Ubuntu 24.04 `.deb`; Flatpak/AppImage support is not claimed |
-| `aarch64-unknown-linux-gnu` | Not run | Source implemented; not executed | Not run | Linux runner/toolchain unavailable in this task |
-| `x86_64-pc-windows-msvc` | Not run | Pure quoting, wait, exit mapping, helper-path/ACE/request-parent policy verified on Darwin; cfg-Windows real-DACL inheritance and callback/object rejection tests added but not compiled/run | Not run | Windows std target and `windows-sys` source unavailable locally; Users/Authenticated Users generic-all, exact TrustedInstaller, parent-handle, inherit-only, and callback/object tests require native validation |
-| `aarch64-pc-windows-msvc` | Not run | Pure quoting, wait, exit mapping, helper-path/ACE/request-parent policy verified on Darwin; cfg-Windows real-DACL inheritance and callback/object rejection tests added but not compiled/run | Not run | Windows std target and `windows-sys` source unavailable locally; Users/Authenticated Users generic-all, exact TrustedInstaller, parent-handle, inherit-only, and callback/object tests require native validation |
+| OS/arch | Rust version | Core/helper/platform/UI-state tests | GUI compile | Bundle | Launch | Authorize | Write/readback | Cancel/recovery |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Windows x86_64 (`x86_64-pc-windows-msvc`) | 1.100.1 + stable required | Not run natively; CI gate defined | Blocked: desktop lockfile/GPUI dependency unavailable | Not run; stage contract only, installer unresolved | Not run | Not run | Not run | Not run |
+| Windows arm64 (`aarch64-pc-windows-msvc`) | 1.100.1 + stable required | Not run natively; CI gate defined | Blocked: desktop lockfile/GPUI dependency unavailable; upstream matrix has no arm64 evidence | Not run; stage contract only, installer unresolved | Not run | Not run | Not run | Not run |
+| Ubuntu 24.04 x86_64 (`x86_64-unknown-linux-gnu`) | 1.100.1 + stable required | Not run natively; CI gate defined | Blocked: desktop lockfile/GPUI dependency unavailable | Not run; native dependency metadata and `dpkg-deb` required | Not run | Not run | Not run | Not run |
+| Ubuntu 24.04 arm64 (`aarch64-unknown-linux-gnu`) | 1.100.1 + stable required | Not run natively; CI gate defined | Blocked: desktop lockfile/GPUI dependency unavailable; upstream matrix has no arm64 evidence | Not run; native dependency metadata and `dpkg-deb` required | Not run | Not run | Not run | Not run |
+| macOS x86_64 (`x86_64-apple-darwin`) | 1.100.1 + stable required | Not run natively; CI gate defined | Blocked: desktop lockfile/GPUI dependency unavailable | Not run; native unsigned `pkgbuild`/`pkgutil` gate defined | Not run | Not run | Not run | Not run |
+| macOS arm64 (`aarch64-apple-darwin`) | rustc 1.100.1 observed; stable required in CI | Independent packages passed fresh locked temporary-file tests; commands recorded in the Task 7 report | Blocked before compile: no desktop lockfile and missing `gpui-pre` | Staging logic fixture-tested; real GUI payload absent, so no package built | Not run | Not run | Not run | Temporary-file service/helper recovery tests passed; native permission-cancel flow not run |
 
-Before release on each OS/architecture, run helper and platform tests, build the helper with the exact target, verify installer ownership/ACL/signing and replacement resistance, then perform a separately authorized smoke test that exercises cancellation, denial, external digest conflict, successful replacement, backup rotation, interrupted/uncertain reconciliation, metadata preservation, and coordinator readback/recovery. A successful package build is not evidence of protected installation, native authorization, or system-write behavior. DNS cache refresh is outside this helper's guarantee.
+Before release, every row must record actual compiler output, locked independent and GUI checks, package inspection, GUI launch, protected helper ownership/ACL/signing, authorization allow/deny/cancel, successful temporary or controlled hosts write/readback, external conflict, backup rotation, and interrupted recovery. Real hosts smoke tests require a separately approved disposable environment; they are not part of routine CI.
+
+## CI meaning
+
+The workflow uses native self-hosted labels documented in [development.md](development.md). Independent package jobs run even while the desktop gate is blocked. The desktop job always runs format, locked unit tests, locked Clippy with warnings denied, and a locked release build; absence of the lockfile is a visible failure, not an optional skip. These tests do not replace a real-window smoke or native close interception. Staging follows only a successful desktop and same-target helper build, so CI cannot publish a helper-only product.
+
+Artifacts from CI are unsigned verification payloads. A green compile/stage job is not evidence of installation safety, GUI operation, authorization behavior, signing, notarization, or DNS-cache refresh.

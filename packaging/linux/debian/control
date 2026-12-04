@@ -1,0 +1,11 @@
+Source: my-hosts
+Section: utils
+Priority: optional
+Maintainer: My Hosts release engineering
+Standards-Version: 4.7.0
+
+Package: my-hosts
+Architecture: any
+Description: Native hosts file manager
+ My Hosts manages ordered hosts RecordSets through an unprivileged desktop
+ and a short-lived, fixed-purpose authorization helper.
