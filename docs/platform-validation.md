@@ -28,6 +28,8 @@ macOS staging is `root/Applications/My Hosts.app` plus `root/Library/PrivilegedH
 
 `SystemHosts::new` and the pre-authorization recheck remain the enforcement boundary for the installed helper. A user-owned build artifact, symlink/reparse point, hardlink, unsafe ancestor, writable helper, or changed file identity is rejected.
 
+On macOS, root ownership and mode bits are necessary but not sufficient: the opened helper and every opened no-follow ancestor must also have no current-object extended ACL entry that grants mutation. The check deliberately rejects mutating `allow` entries without attempting group-membership resolution, so even a custom privileged-only write ACL may be rejected; ordinary protected installations without extended ACLs remain supported. Owner-controlled Store and request transport paths have inherited or preexisting extended ACLs removed and are then verified through their open descriptors. The application does not alter ACLs on installed system ancestors or install the helper itself; native installer normalization and inspection remain release gates.
+
 ## Authorization and replacement
 
 | Platform | Authorization | Fixed hosts path | Replacement/readback |
@@ -57,6 +59,6 @@ Before release, every row must record actual compiler output, locked independent
 
 ## CI meaning
 
-The workflow uses native self-hosted labels documented in [development.md](development.md). Fork pull requests are rejected at the job boundary before self-hosted runner allocation; no `pull_request_target` workflow is used. Independent package jobs run even while the desktop gate is blocked. The desktop job always runs format, locked unit tests, locked Clippy with warnings denied, and a locked release build; absence of the lockfile is a visible failure, not an optional skip. These tests do not replace a real-window smoke or native close interception. Staging follows only a successful desktop and same-target helper build, so CI cannot publish a helper-only product.
+The workflow uses native self-hosted labels documented in [development.md](development.md). Fork pull requests are skipped before self-hosted runner allocation and therefore remain unvalidated; the workflow alone does not prove a merge-blocking branch-protection policy. No `pull_request_target` workflow is used. Independent package jobs run even while the desktop gate is blocked. The desktop job always runs format, locked unit tests, locked Clippy with warnings denied, and a locked release build; absence of the lockfile is a visible failure, not an optional skip. These tests do not replace a real-window smoke or native close interception. Staging follows only a successful desktop and same-target helper build, so CI cannot publish a helper-only product.
 
 Artifacts from CI are unsigned verification payloads. A green compile/stage job is not evidence of installation safety, GUI operation, authorization behavior, signing, notarization, or DNS-cache refresh.

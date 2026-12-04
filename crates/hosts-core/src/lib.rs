@@ -1,4 +1,6 @@
 mod error;
+#[cfg(target_os = "macos")]
+pub mod macos_security;
 mod merge;
 mod model;
 mod parse;

@@ -1,5 +1,5 @@
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{File, OpenOptions},
     io::{Read, Take},
     path::Path,
 };
@@ -352,7 +352,7 @@ fn open_request(path: &Path) -> Result<File, AppError> {
         })
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
 fn validate_request_file(path: &Path, file: &File) -> Result<(), AppError> {
     use std::os::unix::fs::MetadataExt;
 
@@ -362,7 +362,56 @@ fn validate_request_file(path: &Path, file: &File) -> Result<(), AppError> {
     let parent = path
         .parent()
         .ok_or_else(|| AppError::new("invalid_request_path", "request has no parent directory"))?;
-    let parent_metadata = fs::symlink_metadata(parent).map_err(|error| {
+    let parent_file =
+        hosts_core::macos_security::open_nofollow(parent, true, false).map_err(|error| {
+            AppError::new(
+                "unsafe_request",
+                format!("cannot safely open request directory: {error}"),
+            )
+        })?;
+    let parent_metadata = parent_file.metadata().map_err(|error| {
+        AppError::new(
+            "unsafe_request",
+            format!("cannot inspect request directory: {error}"),
+        )
+    })?;
+    if !metadata.is_file() || metadata.nlink() != 1 || metadata.uid() != parent_metadata.uid() {
+        return Err(AppError::new(
+            "unsafe_request",
+            "request must be a bounded, singly-linked regular file owned with its directory",
+        ));
+    }
+    if metadata.len() > MAX_REQUEST_BYTES as u64 {
+        return Err(AppError::new(
+            "request_too_large",
+            "request exceeds the 8 MiB limit",
+        ));
+    }
+    hosts_core::macos_security::verify_owner_only(file, false).map_err(|error| {
+        AppError::new(
+            "unsafe_request",
+            format!("request file is not owner-only: {error}"),
+        )
+    })?;
+    hosts_core::macos_security::verify_owner_only(&parent_file, true).map_err(|error| {
+        AppError::new(
+            "unsafe_request",
+            format!("request directory is not owner-only: {error}"),
+        )
+    })
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn validate_request_file(path: &Path, file: &File) -> Result<(), AppError> {
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata = file.metadata().map_err(|error| {
+        AppError::new("unsafe_request", format!("cannot inspect request: {error}"))
+    })?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| AppError::new("invalid_request_path", "request has no parent directory"))?;
+    let parent_metadata = std::fs::symlink_metadata(parent).map_err(|error| {
         AppError::new(
             "unsafe_request",
             format!("cannot inspect request directory: {error}"),

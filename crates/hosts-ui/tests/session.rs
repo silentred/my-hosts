@@ -473,6 +473,26 @@ fn delete_and_empty_output_require_exact_explicit_confirmation() {
 }
 
 #[test]
+fn busy_delete_confirmation_preserves_intent_until_refresh_completes() {
+    let mut session = Session::new(snapshot(5));
+    session.request_delete("work".into()).unwrap();
+    let refresh_id = session.begin_refresh().unwrap();
+
+    let error = session.confirm_delete().unwrap_err();
+
+    assert_eq!(error.code, "request_in_progress");
+    assert_eq!(
+        session.confirmation(),
+        Some(&ConfirmationIntent::Delete { id: "work".into() })
+    );
+
+    session.complete(refresh_id, Ok(snapshot(8)), None);
+    let delete = session.confirm_delete().unwrap();
+    assert_eq!(delete.expected_revision, 8);
+    assert_eq!(delete.change, Change::Delete { id: "work".into() });
+}
+
+#[test]
 fn successful_delete_of_selected_set_returns_to_current_and_drops_its_draft() {
     let mut session = Session::new(snapshot(0));
     session.select(Selection::RecordSet("work".into())).unwrap();

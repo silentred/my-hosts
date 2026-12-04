@@ -70,6 +70,8 @@ pub(crate) fn document(session: &Session, show_import_recovery: bool) -> Documen
 #[cfg(test)]
 mod tests {
     use super::{Document, DocumentKey, needs_reset};
+    use hosts_core::{AppError, Change, Config, RecordSet, Snapshot, SyncStatus};
+    use hosts_ui::{Selection, Session};
 
     fn record(content: &str) -> Document {
         Document {
@@ -78,6 +80,71 @@ mod tests {
             content: content.into(),
             readonly: false,
         }
+    }
+
+    fn snapshot() -> Snapshot {
+        Snapshot {
+            config: Config {
+                version: 1,
+                revision: 0,
+                sets: vec![RecordSet {
+                    id: "local".into(),
+                    name: "Local".into(),
+                    content: "127.0.0.1 committed.test\n".into(),
+                    enabled: true,
+                }],
+                applied_digest: "digest".into(),
+            },
+            current: "127.0.0.1 current.test\n".into(),
+            status: SyncStatus::Synced,
+            overrides: vec![],
+            diagnostics: vec![],
+        }
+    }
+
+    #[test]
+    fn current_projects_disk_content_as_read_only() {
+        let session = Session::new(snapshot());
+
+        let shown = super::document(&session, false);
+
+        assert_eq!(shown.key, DocumentKey::Current);
+        assert_eq!(shown.content, "127.0.0.1 current.test\n");
+        assert!(shown.readonly);
+    }
+
+    #[test]
+    fn selected_record_set_projects_retained_draft_and_locks_while_busy() {
+        let mut session = Session::new(snapshot());
+        session
+            .select(Selection::RecordSet("local".into()))
+            .unwrap();
+        session.edit("127.0.0.1 draft.test\n".into()).unwrap();
+
+        let shown = super::document(&session, false);
+        assert_eq!(shown.content, "127.0.0.1 draft.test\n");
+        assert!(!shown.readonly);
+
+        session.begin_refresh().unwrap();
+        assert!(super::document(&session, false).readonly);
+    }
+
+    #[test]
+    fn invalid_import_projects_distinct_readonly_recovery_document() {
+        let mut session = Session::new(snapshot());
+        let command = session.begin_import("Imported".into()).unwrap();
+        let request_id = session.active_request_id().unwrap();
+        session.complete(
+            request_id,
+            Err(AppError::new("invalid_import", "invalid").with_draft("not valid hosts text")),
+            None,
+        );
+
+        assert!(matches!(command.change, Change::ImportExternal { .. }));
+        let shown = super::document(&session, true);
+        assert_eq!(shown.key, DocumentKey::ImportRecovery);
+        assert_eq!(shown.content, "not valid hosts text");
+        assert!(shown.readonly);
     }
 
     #[test]

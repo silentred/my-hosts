@@ -115,7 +115,7 @@ impl SystemHosts {
                 format!("cannot create request file: {error}"),
             )
         })?;
-        secure_created_file(&path)?;
+        secure_created_file(&path, &file)?;
         let bytes = serde_json::to_vec(&request).map_err(|error| {
             AppError::new(
                 "request_create_failed",
@@ -160,7 +160,79 @@ impl HostsAccess for SystemHosts {
     }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
+fn inspect_installed_helper(path: &Path) -> Result<StoredHelperIdentity, AppError> {
+    use std::os::unix::fs::MetadataExt;
+
+    let file = hosts_core::macos_security::open_nofollow(path, false, false).map_err(|error| {
+        AppError::new(
+            "unsafe_helper",
+            format!("cannot safely open installed helper: {error}"),
+        )
+    })?;
+    let metadata = file.metadata().map_err(|error| {
+        AppError::new(
+            "unsafe_helper",
+            format!("cannot inspect installed helper: {error}"),
+        )
+    })?;
+    let mut ancestors_privileged = true;
+    let mut ancestors_writable = false;
+    let mut ancestor = path.parent();
+    while let Some(directory) = ancestor {
+        let ancestor_file = hosts_core::macos_security::open_nofollow(directory, true, false)
+            .map_err(|error| {
+                AppError::new(
+                    "unsafe_helper",
+                    format!(
+                        "cannot safely open helper ancestor {}: {error}",
+                        directory.display()
+                    ),
+                )
+            })?;
+        let ancestor_metadata = ancestor_file.metadata().map_err(|error| {
+            AppError::new(
+                "unsafe_helper",
+                format!(
+                    "cannot inspect helper ancestor {}: {error}",
+                    directory.display()
+                ),
+            )
+        })?;
+        hosts_core::macos_security::verify_no_mutating_allow(&ancestor_file).map_err(|error| {
+            AppError::new(
+                "unsafe_helper",
+                format!(
+                    "helper ancestor {} has a mutating extended ACL: {error}",
+                    directory.display()
+                ),
+            )
+        })?;
+        ancestors_privileged &= ancestor_metadata.is_dir() && ancestor_metadata.uid() == 0;
+        ancestors_writable |= ancestor_metadata.mode() & 0o022 != 0;
+        ancestor = directory.parent();
+    }
+    hosts_core::macos_security::verify_no_mutating_allow(&file).map_err(|error| {
+        AppError::new(
+            "unsafe_helper",
+            format!("installed helper has a mutating extended ACL: {error}"),
+        )
+    })?;
+    validate_helper_path_policy(HelperPathPolicyFacts {
+        regular_file: metadata.is_file() && metadata.nlink() == 1 && metadata.mode() & 0o111 != 0,
+        final_symlink: false,
+        privileged_owner: metadata.uid() == 0,
+        writable_by_unprivileged: metadata.mode() & 0o022 != 0,
+        ancestors_privileged,
+        ancestors_writable_by_unprivileged: ancestors_writable,
+    })?;
+    Ok(StoredHelperIdentity {
+        first: metadata.dev(),
+        second: metadata.ino(),
+    })
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 fn inspect_installed_helper(path: &Path) -> Result<StoredHelperIdentity, AppError> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
 
@@ -249,7 +321,24 @@ fn authorize(_helper: &Path, _request: &Path) -> Result<(), AppError> {
     ))
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
+fn set_private_directory(path: &Path) -> Result<(), AppError> {
+    let directory =
+        hosts_core::macos_security::open_nofollow(path, true, false).map_err(|error| {
+            AppError::new(
+                "request_create_failed",
+                format!("cannot open private request directory: {error}"),
+            )
+        })?;
+    hosts_core::macos_security::normalize_owner_only(&directory, true).map_err(|error| {
+        AppError::new(
+            "request_create_failed",
+            format!("cannot secure request directory: {error}"),
+        )
+    })
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 fn set_private_directory(path: &Path) -> Result<(), AppError> {
     use std::os::unix::fs::PermissionsExt;
     fs::set_permissions(path, fs::Permissions::from_mode(0o700)).map_err(|error| {
@@ -282,12 +371,54 @@ fn set_private_file_options(options: &mut fs::OpenOptions) {
 #[cfg(not(unix))]
 fn set_private_file_options(_options: &mut fs::OpenOptions) {}
 
+#[cfg(target_os = "macos")]
+fn secure_created_file(_path: &Path, file: &fs::File) -> Result<(), AppError> {
+    hosts_core::macos_security::normalize_owner_only(file, false).map_err(|error| {
+        AppError::new(
+            "request_create_failed",
+            format!("cannot secure request file: {error}"),
+        )
+    })
+}
+
 #[cfg(windows)]
-fn secure_created_file(path: &Path) -> Result<(), AppError> {
+fn secure_created_file(path: &Path, _file: &fs::File) -> Result<(), AppError> {
     hosts_helper::windows_security::secure_request_path(path, false)
 }
 
-#[cfg(not(windows))]
-fn secure_created_file(_path: &Path) -> Result<(), AppError> {
+#[cfg(not(any(target_os = "macos", windows)))]
+fn secure_created_file(_path: &Path, _file: &fs::File) -> Result<(), AppError> {
     Ok(())
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod macos_request_tests {
+    use std::process::Command;
+
+    use super::*;
+
+    #[test]
+    fn request_directory_and_file_drop_inherited_extended_acl() {
+        let parent = tempfile::tempdir().unwrap();
+        let status = Command::new("/bin/chmod")
+            .args(["+a", "everyone allow write,file_inherit,directory_inherit"])
+            .arg(parent.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        let directory = parent.path().join("request");
+        fs::create_dir(&directory).unwrap();
+        set_private_directory(&directory).unwrap();
+
+        let path = directory.join("request.json");
+        let mut options = fs::OpenOptions::new();
+        options.write(true).read(true).create_new(true);
+        set_private_file_options(&mut options);
+        let file = options.open(&path).unwrap();
+        secure_created_file(&path, &file).unwrap();
+
+        let directory = hosts_core::macos_security::open_nofollow(&directory, true, false).unwrap();
+        hosts_core::macos_security::verify_owner_only(&directory, true).unwrap();
+        hosts_core::macos_security::verify_owner_only(&file, false).unwrap();
+    }
 }

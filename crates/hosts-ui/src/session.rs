@@ -158,6 +158,7 @@ impl Session {
     }
 
     pub fn confirm_delete(&mut self) -> Result<CommandEnvelope, AppError> {
+        self.ensure_idle()?;
         let Some(ConfirmationIntent::Delete { id }) = self.confirmation.take() else {
             return Err(AppError::new(
                 "confirmation_not_pending",

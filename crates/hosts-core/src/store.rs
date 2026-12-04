@@ -309,13 +309,73 @@ fn normalize_existing_store_files(dir: &Path) -> Result<(), AppError> {
     Ok(())
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "macos")]
+fn normalize_private_path(path: &Path, directory: bool) -> Result<(), AppError> {
+    let file = crate::macos_security::open_nofollow(path, directory, false)
+        .map_err(|error| io_error("store_privacy_failed", path, error))?;
+    crate::macos_security::normalize_owner_only(&file, directory)
+        .map_err(|error| io_error("store_privacy_failed", path, error))
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 fn normalize_private_path(path: &Path, directory: bool) -> Result<(), AppError> {
     use std::os::unix::fs::PermissionsExt;
 
     let mode = if directory { 0o700 } else { 0o600 };
     fs::set_permissions(path, fs::Permissions::from_mode(mode))
         .map_err(|error| io_error("store_privacy_failed", path, error))
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod macos_tests {
+    use std::process::Command;
+
+    use super::*;
+
+    fn add_acl(path: &Path, entry: &str) {
+        let status = Command::new("/bin/chmod")
+            .args(["+a", entry])
+            .arg(path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
+    fn open_removes_inherited_and_preexisting_acls_from_all_private_boundaries() {
+        let temp = tempfile::tempdir().unwrap();
+        add_acl(
+            temp.path(),
+            "everyone allow write,file_inherit,directory_inherit",
+        );
+        let dir = temp.path().join("store");
+        let store = Store::open(dir.clone()).unwrap();
+        let config = store.initialize(b"127.0.0.1 localhost\n").unwrap();
+        store
+            .save_pending(&Pending {
+                before: config.clone(),
+                candidate: config,
+                before_digest: digest(b"before"),
+                target_digest: digest(b"target"),
+                target_content: "127.0.0.1 localhost\n".into(),
+            })
+            .unwrap();
+        drop(store);
+
+        add_acl(&dir, "everyone allow add_file");
+        for name in [LOCK_FILE, CONFIG_FILE, PENDING_FILE, ORIGINAL_HOSTS_FILE] {
+            add_acl(&dir.join(name), "everyone allow write");
+        }
+
+        let _store = Store::open(dir.clone()).unwrap();
+
+        let directory = crate::macos_security::open_nofollow(&dir, true, false).unwrap();
+        crate::macos_security::verify_owner_only(&directory, true).unwrap();
+        for name in [LOCK_FILE, CONFIG_FILE, PENDING_FILE, ORIGINAL_HOSTS_FILE] {
+            let file = crate::macos_security::open_nofollow(&dir.join(name), false, false).unwrap();
+            crate::macos_security::verify_owner_only(&file, false).unwrap();
+        }
+    }
 }
 
 #[cfg(windows)]
