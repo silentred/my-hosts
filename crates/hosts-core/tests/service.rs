@@ -9,6 +9,7 @@ use hosts_core::{
 };
 
 type ApplyHook = Rc<RefCell<Option<Box<dyn FnOnce()>>>>;
+type ReadHook = Rc<RefCell<Option<(usize, Box<dyn FnOnce()>)>>>;
 
 #[derive(Clone)]
 struct FakeHosts {
@@ -18,7 +19,9 @@ struct FakeHosts {
     write_then_error: Rc<Cell<bool>>,
     fail_read_after_apply: Rc<Cell<bool>>,
     read_failures: Rc<Cell<usize>>,
+    read_calls: Rc<Cell<usize>>,
     after_apply: ApplyHook,
+    after_read: ReadHook,
 }
 
 impl FakeHosts {
@@ -30,7 +33,9 @@ impl FakeHosts {
             write_then_error: Rc::new(Cell::new(false)),
             fail_read_after_apply: Rc::new(Cell::new(false)),
             read_failures: Rc::new(Cell::new(0)),
+            read_calls: Rc::new(Cell::new(0)),
             after_apply: Rc::new(RefCell::new(None)),
+            after_read: Rc::new(RefCell::new(None)),
         }
     }
 
@@ -60,15 +65,33 @@ impl FakeHosts {
     fn after_next_apply(&self, action: impl FnOnce() + 'static) {
         *self.after_apply.borrow_mut() = Some(Box::new(action));
     }
+
+    fn after_reads(&self, count: usize, action: impl FnOnce() + 'static) {
+        *self.after_read.borrow_mut() = Some((self.read_calls.get() + count, Box::new(action)));
+    }
 }
 
 impl HostsAccess for FakeHosts {
     fn read(&self) -> Result<Vec<u8>, AppError> {
+        let call = self.read_calls.get() + 1;
+        self.read_calls.set(call);
         if self.read_failures.get() > 0 {
             self.read_failures.set(self.read_failures.get() - 1);
             return Err(AppError::new("hosts_read_failed", "injected read failure"));
         }
-        Ok(self.bytes.borrow().clone())
+        let bytes = self.bytes.borrow().clone();
+        let action = {
+            let mut hook = self.after_read.borrow_mut();
+            if hook.as_ref().is_some_and(|(target, _)| *target == call) {
+                hook.take().map(|(_, action)| action)
+            } else {
+                None
+            }
+        };
+        if let Some(action) = action {
+            action();
+        }
+        Ok(bytes)
     }
 
     fn apply(&self, expected_digest: &str, content: &str) -> Result<(), AppError> {
@@ -476,6 +499,29 @@ fn recovery_fixture(disk: &str) -> (tempfile::TempDir, FakeHosts, Config, Config
     (temp, FakeHosts::new(disk), before, candidate)
 }
 
+fn byte_identical_recovery_fixture() -> (tempfile::TempDir, FakeHosts, Config) {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let content = "127.0.0.1 configured.test\n";
+    let before = store.initialize(content.as_bytes()).unwrap();
+    let old_target = "127.0.0.2 obsolete-target.test\n";
+    let mut old_candidate = before.clone();
+    old_candidate.revision += 1;
+    old_candidate.sets[0].content = old_target.to_owned();
+    old_candidate.applied_digest = digest(old_target.as_bytes());
+    store
+        .save_pending(&Pending {
+            before: before.clone(),
+            candidate: old_candidate,
+            before_digest: digest(b"127.0.0.9 obsolete-before.test\n"),
+            target_digest: digest(old_target.as_bytes()),
+            target_content: old_target.to_owned(),
+        })
+        .unwrap();
+    drop(store);
+    (temp, FakeHosts::new(content), before)
+}
+
 #[test]
 fn startup_recovery_abandons_before_commits_target_and_retains_unrelated() {
     let (before_temp, before_hosts, before, _) = recovery_fixture("127.0.0.1 before.test\n");
@@ -525,6 +571,57 @@ fn explicit_reapply_replaces_unresolved_pending_with_fresh_guarded_transaction()
 }
 
 #[test]
+fn byte_identical_explicit_recovery_replaces_pending_without_apply() {
+    let (temp, hosts, before) = byte_identical_recovery_fixture();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let mut service = Service::open(store, hosts.clone()).unwrap();
+
+    let snapshot = service
+        .change(command(before.revision, Change::Reapply))
+        .unwrap();
+
+    assert_eq!(snapshot.config.revision, before.revision + 1);
+    assert_eq!(snapshot.current, "127.0.0.1 configured.test\n");
+    assert_eq!(hosts.apply_calls.get(), 0);
+    assert!(!temp.path().join("pending.json").exists());
+}
+
+#[test]
+fn byte_identical_recovery_commit_failure_retains_successor_pending() {
+    let (temp, hosts, before) = byte_identical_recovery_fixture();
+    let old_pending = std::fs::read(temp.path().join("pending.json")).unwrap();
+    let config_path = temp.path().join("config.json");
+    let sabotage_path = config_path.clone();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let mut service = Service::open(store, hosts.clone()).unwrap();
+    hosts.after_reads(2, move || {
+        std::fs::remove_file(&sabotage_path).unwrap();
+        std::fs::create_dir(&sabotage_path).unwrap();
+    });
+
+    let error = service
+        .change(command(before.revision, Change::Reapply))
+        .unwrap_err();
+
+    assert_eq!(error.code, "unsafe_store_path");
+    assert_eq!(hosts.apply_calls.get(), 0);
+    let successor_bytes = std::fs::read(temp.path().join("pending.json")).unwrap();
+    assert_ne!(successor_bytes, old_pending);
+    let successor: Pending = serde_json::from_slice(&successor_bytes).unwrap();
+    assert_eq!(successor.before, before);
+    assert_eq!(successor.candidate.revision, before.revision + 1);
+    assert_eq!(successor.before_digest, digest(hosts.text().as_bytes()));
+    assert_eq!(successor.target_digest, successor.before_digest);
+
+    std::fs::remove_dir(&config_path).unwrap();
+    std::fs::write(&config_path, serde_json::to_vec_pretty(&before).unwrap()).unwrap();
+    let recovered = service.snapshot().unwrap();
+    assert_eq!(recovered.config.revision, before.revision + 1);
+    assert_eq!(recovered.status, SyncStatus::Synced);
+    assert!(!temp.path().join("pending.json").exists());
+}
+
+#[test]
 fn pending_with_inconsistent_digests_is_rejected_without_applying() {
     let (temp, hosts, _, _) = recovery_fixture("127.0.0.1 before.test\n");
     let path = temp.path().join("pending.json");
@@ -556,6 +653,64 @@ fn command_envelope_and_change_use_stable_camel_case_wire_tags() {
     assert_eq!(value["confirmEmpty"], true);
     assert_eq!(value["change"]["type"], "importExternal");
     assert_eq!(value["change"]["name"], "Now");
+}
+
+#[test]
+fn command_wire_rejects_unknown_envelope_and_variant_fields() {
+    for wire in [
+        r#"{"expectedRevision":0,"confirmEmpty":false,"change":{"type":"reapply","confirmEmpty":true}}"#,
+        r#"{"expectedRevision":0,"confirmEmpty":false,"change":{"type":"save","id":"local","content":"127.0.0.1 localhost\n","expectedRevision":0}}"#,
+        r#"{"expectedRevision":0,"confirmEmpty":false,"change":{"type":"delete","id":"local","unexpected":true}}"#,
+        r#"{"expectedRevision":0,"confirmEmpty":false,"change":{"type":"reapply"},"unexpected":true}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<CommandEnvelope>(wire).is_err(),
+            "{wire}"
+        );
+    }
+}
+
+#[test]
+fn byte_identical_reapply_advances_revision_without_apply() {
+    let (_temp, hosts, mut service) = open_service("127.0.0.1 localhost\n");
+    let before = service.snapshot().unwrap();
+
+    let after = service
+        .change(command(before.config.revision, Change::Reapply))
+        .unwrap();
+
+    assert_eq!(after.config.revision, before.config.revision + 1);
+    assert_eq!(after.current, before.current);
+    assert_eq!(hosts.apply_calls.get(), 0);
+}
+
+#[test]
+fn ineffective_reorder_advances_revision_without_apply() {
+    let (_temp, hosts, mut service) = open_service("127.0.0.1 localhost\n");
+    let mut snapshot = service.snapshot().unwrap();
+    snapshot = service
+        .change(command(
+            snapshot.config.revision,
+            Change::Create {
+                name: "Disabled".to_owned(),
+            },
+        ))
+        .unwrap();
+    let disabled = snapshot.config.sets[1].id.clone();
+    let apply_calls = hosts.apply_calls.get();
+
+    let reordered = service
+        .change(command(
+            snapshot.config.revision,
+            Change::Reorder {
+                ids: vec![disabled.clone(), "local".to_owned()],
+            },
+        ))
+        .unwrap();
+
+    assert_eq!(reordered.config.revision, snapshot.config.revision + 1);
+    assert_eq!(reordered.config.sets[0].id, disabled);
+    assert_eq!(hosts.apply_calls.get(), apply_calls);
 }
 
 #[test]

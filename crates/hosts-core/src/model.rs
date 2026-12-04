@@ -1,6 +1,6 @@
 use std::net::IpAddr;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -70,11 +70,12 @@ pub struct CommandEnvelope {
     pub change: Change,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(
     tag = "type",
     rename_all = "camelCase",
-    rename_all_fields = "camelCase"
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
 )]
 pub enum Change {
     Create { name: String },
@@ -85,6 +86,42 @@ pub enum Change {
     Reorder { ids: Vec<String> },
     Reapply,
     ImportExternal { name: String },
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+enum StrictChange {
+    Create { name: String },
+    Rename { id: String, name: String },
+    Save { id: String, content: String },
+    Toggle { id: String, enabled: bool },
+    Delete { id: String },
+    Reorder { ids: Vec<String> },
+    Reapply {},
+    ImportExternal { name: String },
+}
+
+impl<'de> Deserialize<'de> for Change {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Ok(match StrictChange::deserialize(deserializer)? {
+            StrictChange::Create { name } => Self::Create { name },
+            StrictChange::Rename { id, name } => Self::Rename { id, name },
+            StrictChange::Save { id, content } => Self::Save { id, content },
+            StrictChange::Toggle { id, enabled } => Self::Toggle { id, enabled },
+            StrictChange::Delete { id } => Self::Delete { id },
+            StrictChange::Reorder { ids } => Self::Reorder { ids },
+            StrictChange::Reapply {} => Self::Reapply,
+            StrictChange::ImportExternal { name } => Self::ImportExternal { name },
+        })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

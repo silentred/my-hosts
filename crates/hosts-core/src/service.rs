@@ -83,10 +83,14 @@ impl<H: HostsAccess> Service<H> {
                         "the system hosts file changed outside this application",
                     ));
                 }
-                if unresolved {
-                    self.store.clear_pending()?;
-                }
-                self.commit_system(config, candidate, current, current_digest, merged)
+                self.commit_system(
+                    config,
+                    candidate,
+                    current,
+                    current_digest,
+                    merged,
+                    unresolved,
+                )
             }
         }
     }
@@ -191,13 +195,10 @@ impl<H: HostsAccess> Service<H> {
         current: Vec<u8>,
         before_digest: String,
         merged: MergeResult,
+        replace_pending: bool,
     ) -> Result<Snapshot, AppError> {
         let target_digest = digest(merged.content.as_bytes());
         candidate.applied_digest = target_digest.clone();
-
-        if current == merged.content.as_bytes() {
-            return self.commit_local(candidate);
-        }
 
         let pending = Pending {
             before,
@@ -206,6 +207,24 @@ impl<H: HostsAccess> Service<H> {
             target_digest: target_digest.clone(),
             target_content: merged.content.clone(),
         };
+
+        if current == merged.content.as_bytes() {
+            if replace_pending {
+                self.store.save_pending(&pending)?;
+                let after = self.hosts.read()?;
+                if digest(&after) != target_digest {
+                    return Err(AppError::new(
+                        "recovery_required",
+                        "the hosts file changed while committing a byte-identical recovery",
+                    ));
+                }
+                self.store.save(&candidate)?;
+                self.store.clear_pending()?;
+                return self.snapshot_from(after);
+            }
+            return self.commit_local(candidate);
+        }
+
         self.store.save_pending(&pending)?;
 
         if let Err(apply_error) = self.hosts.apply(&before_digest, &merged.content) {
