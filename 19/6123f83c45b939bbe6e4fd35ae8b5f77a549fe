@@ -1,0 +1,25 @@
+README.md
+  s_ce0267a9a605f1::t_70f48f6d8f45c5 1-36
+docs/superpowers/plans/2026-12-04-hosts-manager.md
+  s_ce0267a9a605f1::t_3e527262788a81 210
+  s_ce0267a9a605f1::t_f782f8e6960131 188,228-229,234
+docs/superpowers/specs/2026-12-04-hosts-manager-design.md
+  s_ce0267a9a605f1::t_70f48f6d8f45c5 55,75
+  s_ce0267a9a605f1::t_f2ca4b58d76592 76
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "196123f83c45b939bbe6e4fd35ae8b5f77a549fe",
+  "prompts": {},
+  "sessions": {
+    "s_ce0267a9a605f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fb5-d87d-7a61-805d-e174bc587559",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
