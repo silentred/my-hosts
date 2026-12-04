@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+#[cfg(target_os = "macos")]
+use std::process::Command;
 use std::{fs, os::unix::fs::PermissionsExt};
 
 use hosts_core::digest;
@@ -32,6 +34,40 @@ fn accepts_a_valid_absolute_private_request() {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
 
     assert_eq!(read_request(&path).unwrap(), request);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn rejects_extended_acl_grants_on_request_file_and_parent() {
+    fn add_acl(path: &std::path::Path, entry: &str) {
+        let status = Command::new("/bin/chmod")
+            .args(["+a", entry])
+            .arg(path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    for grant_parent in [false, true] {
+        let dir = private_dir();
+        let path = dir.path().join("request.json");
+        let content = "127.0.0.1 localhost\n";
+        let request = Request {
+            version: 1,
+            expected_digest: digest(b"before\n"),
+            target_digest: digest(content.as_bytes()),
+            content: content.into(),
+        };
+        fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        if grant_parent {
+            add_acl(dir.path(), "everyone allow add_file");
+        } else {
+            add_acl(&path, "everyone allow write");
+        }
+
+        assert_eq!(read_request(&path).unwrap_err().code, "unsafe_request");
+    }
 }
 
 #[test]
