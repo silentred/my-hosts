@@ -54,6 +54,8 @@ crates/hosts-core/                 # standalone Cargo package
 crates/hosts-helper/               # fixed-target elevated executable
   src/{main,protocol,replace}.rs
   tests/{protocol,replace}.rs
+crates/hosts-platform/             # independently testable authorization adapters
+  src/lib.rs and focused OS modules/tests
 src-tauri/
   Cargo.toml, build.rs, tauri.conf.json, capabilities/default.json
   src/{lib,main,commands,platform}.rs
@@ -185,6 +187,8 @@ return fresh Snapshot
 - [ ] Test all CRUD actions, reorder, save-disabled no write, empty output confirmation, external refresh/reapply/import, stale revision, pending before/after/unrelated disk, and commit failure after system write. Run package tests; commit `feat: coordinate automatic hosts application and recovery`; review.
 
 ## Task 4: Restricted helper and on-demand platform authorization
+
+Implementation refinement: place `SystemHosts` and authorization adapters in the standalone `crates/hosts-platform` package so their tests do not require unavailable Tauri dependencies. Export `SystemHosts::new(helper_path: PathBuf) -> Result<Self, AppError>` and implement `HostsAccess`; resolve the target internally. Task 5 imports this package. The helper crate may expose its typed request protocol through `src/lib.rs` for reuse. All packages use Rust 1.100.1 or newer.
 
 **Files:** Create `crates/hosts-helper/{Cargo.toml,src/main.rs,src/protocol.rs,src/replace.rs,tests/protocol.rs,tests/replace.rs}`, `src-tauri/src/platform.rs`, `scripts/build-helper.mjs`, `docs/platform-validation.md`.
 
