@@ -1,0 +1,35 @@
+crates/xtask/src/main.rs
+  s_ce0267a9a605f1::t_44461c490dcf4b 491,533,557-562
+  s_ce0267a9a605f1::t_2152b7f2a567b3 828-856
+  s_ce0267a9a605f1::t_6c5f5f8aa8a806 487
+  s_ce0267a9a605f1::t_f05673b62eaa30 3,19,482-486,488-490,492-496,502-532,534-536,538-553,563
+  s_ce0267a9a605f1::t_74ec9e074e5ff6 564
+.github/workflows/verify.yml
+  s_ce0267a9a605f1::t_a66d07c3d32598 18,44-45,47-48,50-54,99,131-132,134-135,137-141,215-216
+docs/development.md
+  s_ce0267a9a605f1::t_6896f07ef4b3ca 18
+  s_ce0267a9a605f1::t_1e0d1c05578c48 28-39,55-56,70
+.github/dependabot.yml
+  s_ce0267a9a605f1::t_a66d07c3d32598 1-7
+README.md
+  s_ce0267a9a605f1::t_1e0d1c05578c48 10,14,33,36,41-45
+  s_ce0267a9a605f1::t_756e3156574308 37-40
+docs/platform-validation.md
+  s_ce0267a9a605f1::t_1e0d1c05578c48 60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "3b8ed5e4998eb9cf0656ae46282a15878883b980",
+  "prompts": {},
+  "sessions": {
+    "s_ce0267a9a605f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fb5-d87d-7a61-805d-e174bc587559",
+        "model": "gpt-5.6-sol"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
