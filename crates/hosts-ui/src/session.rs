@@ -1,0 +1,446 @@
+use std::collections::HashMap;
+
+use hosts_core::{AppError, Change, CommandEnvelope, Snapshot};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Selection {
+    Current,
+    RecordSet(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConfirmationIntent {
+    DirtySelection { target: Selection },
+    DirtyClose,
+    Delete { id: String },
+    EmptyOutput { change: Change },
+}
+
+#[derive(Clone, Debug)]
+enum ActiveRequest {
+    Refresh,
+    Change(CommandEnvelope),
+}
+
+#[derive(Clone, Debug)]
+enum PendingTransition {
+    Select(Selection),
+    Close,
+}
+
+pub struct Session {
+    selection: Selection,
+    snapshot: Snapshot,
+    drafts: HashMap<String, String>,
+    next_request_id: u64,
+    active: Option<(u64, ActiveRequest)>,
+    current_stale: bool,
+    last_error: Option<AppError>,
+    confirmation: Option<ConfirmationIntent>,
+    pending_transition: Option<PendingTransition>,
+    close_ready: bool,
+    import_draft: Option<String>,
+}
+
+impl Session {
+    pub fn new(snapshot: Snapshot) -> Self {
+        Self {
+            selection: Selection::Current,
+            snapshot,
+            drafts: HashMap::new(),
+            next_request_id: 1,
+            active: None,
+            current_stale: false,
+            last_error: None,
+            confirmation: None,
+            pending_transition: None,
+            close_ready: false,
+            import_draft: None,
+        }
+    }
+
+    pub fn selection(&self) -> &Selection {
+        &self.selection
+    }
+
+    pub fn select(&mut self, target: Selection) -> Result<(), AppError> {
+        self.ensure_idle()?;
+        self.validate_selection(&target)?;
+        if target == self.selection {
+            return Ok(());
+        }
+        if self.selected_is_dirty() {
+            self.confirmation = Some(ConfirmationIntent::DirtySelection { target });
+            return Err(AppError::new(
+                "dirty_confirmation_required",
+                "save or discard the current draft before changing selection",
+            ));
+        }
+        self.confirmation = None;
+        self.selection = target;
+        Ok(())
+    }
+
+    pub fn edit(&mut self, content: String) -> Result<(), AppError> {
+        self.ensure_idle()?;
+        let Selection::RecordSet(id) = &self.selection else {
+            return Err(AppError::new("read_only", "Current is read-only"));
+        };
+        self.drafts.insert(id.clone(), content);
+        self.last_error = None;
+        Ok(())
+    }
+
+    pub fn begin_save(&mut self) -> Result<CommandEnvelope, AppError> {
+        let Selection::RecordSet(id) = &self.selection else {
+            return Err(AppError::new("read_only", "Current is read-only"));
+        };
+        let content = self
+            .drafts
+            .get(id)
+            .cloned()
+            .ok_or_else(|| AppError::new("no_draft", "the selected record set has no draft"))?;
+        self.begin_change(Change::Save {
+            id: id.clone(),
+            content,
+        })
+    }
+
+    pub fn begin_create(&mut self, name: String) -> Result<CommandEnvelope, AppError> {
+        self.begin_change(Change::Create { name })
+    }
+
+    pub fn begin_rename(&mut self, id: String, name: String) -> Result<CommandEnvelope, AppError> {
+        self.begin_change(Change::Rename { id, name })
+    }
+
+    pub fn begin_toggle(&mut self, id: String, enabled: bool) -> Result<CommandEnvelope, AppError> {
+        self.begin_change(Change::Toggle { id, enabled })
+    }
+
+    pub fn begin_reorder(&mut self, ids: Vec<String>) -> Result<CommandEnvelope, AppError> {
+        self.begin_change(Change::Reorder { ids })
+    }
+
+    pub fn begin_reapply(&mut self) -> Result<CommandEnvelope, AppError> {
+        self.begin_change(Change::Reapply)
+    }
+
+    pub fn begin_import(&mut self, name: String) -> Result<CommandEnvelope, AppError> {
+        self.begin_change(Change::ImportExternal { name })
+    }
+
+    pub fn request_delete(&mut self, id: String) -> Result<(), AppError> {
+        self.ensure_idle()?;
+        if !self.snapshot.config.sets.iter().any(|set| set.id == id) {
+            return Err(AppError::new(
+                "record_set_not_found",
+                format!("record set {id:?} was not found"),
+            ));
+        }
+        self.confirmation = Some(ConfirmationIntent::Delete { id });
+        Ok(())
+    }
+
+    pub fn confirm_delete(&mut self) -> Result<CommandEnvelope, AppError> {
+        let Some(ConfirmationIntent::Delete { id }) = self.confirmation.take() else {
+            return Err(AppError::new(
+                "confirmation_not_pending",
+                "no record set deletion is awaiting confirmation",
+            ));
+        };
+        self.begin_change(Change::Delete { id })
+    }
+
+    pub fn confirm_empty(&mut self) -> Result<CommandEnvelope, AppError> {
+        self.ensure_idle()?;
+        let Some(ConfirmationIntent::EmptyOutput { change }) = self.confirmation.take() else {
+            return Err(AppError::new(
+                "confirmation_not_pending",
+                "no empty-output change is awaiting confirmation",
+            ));
+        };
+        self.begin_change_with_confirmation(change)
+    }
+
+    pub fn begin_refresh(&mut self) -> Result<u64, AppError> {
+        self.ensure_idle()?;
+        let id = self.allocate_request_id();
+        self.active = Some((id, ActiveRequest::Refresh));
+        self.last_error = None;
+        Ok(id)
+    }
+
+    pub fn active_request_id(&self) -> Option<u64> {
+        self.active.as_ref().map(|(id, _)| *id)
+    }
+
+    pub fn complete(
+        &mut self,
+        request_id: u64,
+        result: Result<Snapshot, AppError>,
+        observed: Option<Snapshot>,
+    ) {
+        if self.active_request_id() != Some(request_id) {
+            return;
+        }
+        let (_, request) = self.active.take().expect("active request ID was checked");
+        match result {
+            Ok(snapshot) => {
+                self.snapshot = snapshot;
+                self.current_stale = false;
+                self.last_error = None;
+                self.finish_success(&request);
+            }
+            Err(error) => {
+                if let Some(snapshot) = observed {
+                    self.snapshot = snapshot;
+                    self.current_stale = false;
+                } else {
+                    self.current_stale = true;
+                }
+                if let Some(draft) = &error.draft {
+                    self.import_draft = Some(draft.clone());
+                }
+                if error.code == "empty_confirmation_required" {
+                    if let ActiveRequest::Change(command) = &request {
+                        self.confirmation = Some(ConfirmationIntent::EmptyOutput {
+                            change: command.change.clone(),
+                        });
+                    }
+                } else {
+                    self.restore_dirty_confirmation();
+                }
+                self.last_error = Some(error);
+            }
+        }
+    }
+
+    pub fn draft(&self, id: &str) -> Option<&str> {
+        self.drafts.get(id).map(String::as_str)
+    }
+
+    pub fn discard_draft(&mut self, id: &str) -> Result<(), AppError> {
+        if !self.snapshot.config.sets.iter().any(|set| set.id == id) {
+            return Err(AppError::new(
+                "record_set_not_found",
+                format!("record set {id:?} was not found"),
+            ));
+        }
+        self.drafts.remove(id);
+        Ok(())
+    }
+
+    pub fn is_dirty(&self, id: &str) -> bool {
+        let Some(draft) = self.drafts.get(id) else {
+            return false;
+        };
+        self.snapshot
+            .config
+            .sets
+            .iter()
+            .find(|set| set.id == id)
+            .is_some_and(|set| set.content != *draft)
+    }
+
+    pub fn snapshot(&self) -> &Snapshot {
+        &self.snapshot
+    }
+
+    pub fn is_busy(&self) -> bool {
+        self.active.is_some()
+    }
+
+    pub fn is_current_stale(&self) -> bool {
+        self.current_stale
+    }
+
+    pub fn last_error(&self) -> Option<&AppError> {
+        self.last_error.as_ref()
+    }
+
+    pub fn confirmation(&self) -> Option<&ConfirmationIntent> {
+        self.confirmation.as_ref()
+    }
+
+    pub fn import_draft(&self) -> Option<&str> {
+        self.import_draft.as_deref()
+    }
+
+    pub fn cancel_confirmation(&mut self) {
+        self.confirmation = None;
+        self.pending_transition = None;
+    }
+
+    pub fn confirm_dirty_discard(&mut self) -> Result<bool, AppError> {
+        self.ensure_idle()?;
+        let transition = match self.confirmation.take() {
+            Some(ConfirmationIntent::DirtySelection { target }) => {
+                PendingTransition::Select(target)
+            }
+            Some(ConfirmationIntent::DirtyClose) => PendingTransition::Close,
+            other => {
+                self.confirmation = other;
+                return Err(AppError::new(
+                    "confirmation_not_pending",
+                    "no dirty draft decision is awaiting confirmation",
+                ));
+            }
+        };
+        if let Selection::RecordSet(id) = &self.selection {
+            self.drafts.remove(id);
+        }
+        Ok(self.apply_transition(transition))
+    }
+
+    pub fn confirm_dirty_save(&mut self) -> Result<CommandEnvelope, AppError> {
+        self.ensure_idle()?;
+        let transition = match self.confirmation.take() {
+            Some(ConfirmationIntent::DirtySelection { target }) => {
+                PendingTransition::Select(target)
+            }
+            Some(ConfirmationIntent::DirtyClose) => PendingTransition::Close,
+            other => {
+                self.confirmation = other;
+                return Err(AppError::new(
+                    "confirmation_not_pending",
+                    "no dirty draft decision is awaiting confirmation",
+                ));
+            }
+        };
+        self.pending_transition = Some(transition);
+        self.begin_save()
+    }
+
+    pub fn request_close(&mut self) -> Result<bool, AppError> {
+        self.ensure_idle()?;
+        if self.selected_is_dirty() {
+            self.confirmation = Some(ConfirmationIntent::DirtyClose);
+            Ok(false)
+        } else {
+            Ok(true)
+        }
+    }
+
+    pub fn take_close_ready(&mut self) -> bool {
+        std::mem::take(&mut self.close_ready)
+    }
+
+    fn begin_change(&mut self, change: Change) -> Result<CommandEnvelope, AppError> {
+        self.ensure_idle()?;
+        let command = CommandEnvelope {
+            expected_revision: self.snapshot.config.revision,
+            confirm_empty: false,
+            change,
+        };
+        self.activate_change(command.clone());
+        Ok(command)
+    }
+
+    fn begin_change_with_confirmation(
+        &mut self,
+        change: Change,
+    ) -> Result<CommandEnvelope, AppError> {
+        let command = CommandEnvelope {
+            expected_revision: self.snapshot.config.revision,
+            confirm_empty: true,
+            change,
+        };
+        self.activate_change(command.clone());
+        Ok(command)
+    }
+
+    fn activate_change(&mut self, command: CommandEnvelope) {
+        let id = self.allocate_request_id();
+        self.active = Some((id, ActiveRequest::Change(command)));
+        self.last_error = None;
+    }
+
+    fn allocate_request_id(&mut self) -> u64 {
+        let id = self.next_request_id;
+        self.next_request_id = self.next_request_id.checked_add(1).unwrap_or(1);
+        id
+    }
+
+    fn ensure_idle(&self) -> Result<(), AppError> {
+        if self.is_busy() {
+            Err(AppError::new(
+                "request_in_progress",
+                "another service request is already in progress",
+            ))
+        } else {
+            Ok(())
+        }
+    }
+
+    fn validate_selection(&self, selection: &Selection) -> Result<(), AppError> {
+        let Selection::RecordSet(id) = selection else {
+            return Ok(());
+        };
+        if self.snapshot.config.sets.iter().any(|set| set.id == *id) {
+            Ok(())
+        } else {
+            Err(AppError::new(
+                "record_set_not_found",
+                format!("record set {id:?} was not found"),
+            ))
+        }
+    }
+
+    fn selected_is_dirty(&self) -> bool {
+        match &self.selection {
+            Selection::Current => false,
+            Selection::RecordSet(id) => self.is_dirty(id),
+        }
+    }
+
+    fn finish_success(&mut self, request: &ActiveRequest) {
+        if let ActiveRequest::Change(command) = request {
+            match &command.change {
+                Change::Save { id, content } => {
+                    if self.drafts.get(id) == Some(content) {
+                        self.drafts.remove(id);
+                    }
+                }
+                Change::Delete { id } => {
+                    self.drafts.remove(id);
+                    if self.selection == Selection::RecordSet(id.clone()) {
+                        self.selection = Selection::Current;
+                    }
+                }
+                Change::ImportExternal { .. } => self.import_draft = None,
+                _ => {}
+            }
+        }
+        if let Some(transition) = self.pending_transition.take() {
+            self.apply_transition(transition);
+        }
+        self.confirmation = None;
+    }
+
+    fn restore_dirty_confirmation(&mut self) {
+        self.confirmation = self
+            .pending_transition
+            .as_ref()
+            .map(|transition| match transition {
+                PendingTransition::Select(target) => ConfirmationIntent::DirtySelection {
+                    target: target.clone(),
+                },
+                PendingTransition::Close => ConfirmationIntent::DirtyClose,
+            });
+    }
+
+    fn apply_transition(&mut self, transition: PendingTransition) -> bool {
+        self.pending_transition = None;
+        match transition {
+            PendingTransition::Select(target) => {
+                self.selection = target;
+                false
+            }
+            PendingTransition::Close => {
+                self.close_ready = true;
+                true
+            }
+        }
+    }
+}

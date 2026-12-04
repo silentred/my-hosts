@@ -1,0 +1,11 @@
+[package]
+name = "hosts-ui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+
+[dependencies]
+hosts-core = { path = "../hosts-core" }
+
+[dev-dependencies]
+tempfile = "3.27.0"
