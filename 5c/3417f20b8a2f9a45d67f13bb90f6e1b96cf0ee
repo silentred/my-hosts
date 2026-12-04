@@ -1,0 +1,21 @@
+crates/hosts-ui/tests/session.rs
+  s_ce0267a9a605f1::t_236b7c331a98bd 209-279
+crates/hosts-ui/src/session.rs
+  s_ce0267a9a605f1::t_f77e8e1a8e7720 210,217,307-313,502,520-543
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "5c3417f20b8a2f9a45d67f13bb90f6e1b96cf0ee",
+  "prompts": {},
+  "sessions": {
+    "s_ce0267a9a605f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fb5-d87d-7a61-805d-e174bc587559",
+        "model": "gpt-5.6-sol"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
