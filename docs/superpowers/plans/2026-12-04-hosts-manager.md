@@ -214,11 +214,13 @@ end run
 
 ## Task 5: Rust UI state and serial background service boundary
 
+**Status:** Complete and independently reviewed through `5c3417f`; 26 tests, formatting and strict Clippy pass on Rust 1.100.1. Confirmations bind to exact Save intent and validate deferred selection targets after snapshot updates.
+
 **Files:** Create `crates/hosts-ui/{Cargo.toml,src/lib.rs,src/session.rs,src/worker.rs,tests/session.rs,tests/worker.rs}`. No GUI framework dependency in this package.
 
 **Interfaces:** Consume actual hosts-core `Snapshot`, `AppError`, `Change`, `CommandEnvelope`, `Service<H>` and `HostsAccess`. Produce `Selection::Current | RecordSet(String)`; `Session` tracks selection, committed snapshot, drafts, busy request token, stale-read state and confirmation intent. `Worker<H>` owns the Service on a background thread, serializes typed requests and emits typed results. UI model does not duplicate parsing or merging.
 
-- [ ] Write state tests before code. A minimal required behavior example (test fixture constructs the actual public Snapshot fields):
+- [x] Write state tests before code. A minimal required behavior example (test fixture constructs the actual public Snapshot fields):
 
 ```rust
 let mut session = Session::new(snapshot);
@@ -233,11 +235,11 @@ assert_eq!(session.draft("local"), Some("127.0.0.2 example.test\n"));
 assert_eq!(session.snapshot().config.revision, 0);
 ```
 
-- [ ] Run `cargo test --manifest-path crates/hosts-ui/Cargo.toml --offline` and capture missing API RED. Implement `Session::new(Snapshot)`, `select(Selection) -> Result<(), AppError>`, `edit(String)`, `begin_save() -> Result<CommandEnvelope, AppError>`, `active_request_id() -> Option<u64>`, `complete(u64, Result<Snapshot, AppError>, Option<Snapshot>)`, `draft(&str) -> Option<&str>`, `snapshot() -> &Snapshot`, and `is_busy() -> bool`. Completion rejects mismatched request IDs without mutating state. Editing Current must return a read-only error. Dirty selection changes require an explicit save/discard/cancel path; no optimistic committed configuration.
+- [x] Run `cargo test --manifest-path crates/hosts-ui/Cargo.toml --offline` and capture missing API RED. Implement `Session::new(Snapshot)`, `select(Selection) -> Result<(), AppError>`, `edit(String)`, `begin_save() -> Result<CommandEnvelope, AppError>`, `active_request_id() -> Option<u64>`, `complete(u64, Result<Snapshot, AppError>, Option<Snapshot>)`, `draft(&str) -> Option<&str>`, `snapshot() -> &Snapshot`, and `is_busy() -> bool`. Completion rejects mismatched request IDs without mutating state. Editing Current must return a read-only error. Dirty selection changes require an explicit save/discard/cancel path; no optimistic committed configuration.
 
-- [ ] Add command preparation and confirmation APIs for create/rename/toggle/delete/reorder/reapply/import. Deletion and empty-output confirmations are explicit; empty confirmation retries preserve exact intent and refresh the revision rather than approve unrelated actions. Preserve error diagnostics and invalid-import raw draft. Refresh failure retains last Current but marks it stale; failed apply uses any freshly observed snapshot to reflect actual disk while keeping unsaved text.
+- [x] Add command preparation and confirmation APIs for create/rename/toggle/delete/reorder/reapply/import. Deletion and empty-output confirmations are explicit; empty confirmation retries preserve exact intent and refresh the revision rather than approve unrelated actions. Preserve error diagnostics and invalid-import raw draft. Refresh failure retains last Current but marks it stale; failed apply uses any freshly observed snapshot to reflect actual disk while keeping unsaved text.
 
-- [ ] Keep commands in the existing Rust domain types, not a parallel JSON/JavaScript model:
+- [x] Keep commands in the existing Rust domain types, not a parallel JSON/JavaScript model:
 
 ```rust
 CommandEnvelope {
@@ -247,7 +249,7 @@ CommandEnvelope {
 }
 ```
 
-- [ ] Implement the background boundary with standard Rust channels. Requests carry a monotonically increasing UI request ID; results echo it. A single worker serializes Service initialization, snapshot and change calls. On a change failure attempt a fresh snapshot and return both the original error and optional observed state; do not mask failure if refresh also fails.
+- [x] Implement the background boundary with standard Rust channels. Requests carry a monotonically increasing UI request ID; results echo it. A single worker serializes Service initialization, snapshot and change calls. On a change failure attempt a fresh snapshot and return both the original error and optional observed state; do not mask failure if refresh also fails.
 
 ```rust
 pub enum Request {
@@ -262,10 +264,12 @@ pub struct Response {
 }
 ```
 
-- [ ] Use a temporary Store and in-memory Send-capable HostsAccess to test request order, busy rejection, stale-result rejection, cancellation preserving draft, successful commit clearing only saved drafts, read failure stale indication, immutable Current, delete/empty/dirty confirmation and shutdown. Do not access real hosts or require a display server.
-- [ ] Run focused tests, full package tests, fmt and Clippy; commit `feat: add native UI state and background service worker`; independent review.
+- [x] Use a temporary Store and in-memory Send-capable HostsAccess to test request order, busy rejection, stale-result rejection, cancellation preserving draft, successful commit clearing only saved drafts, read failure stale indication, immutable Current, delete/empty/dirty confirmation and shutdown. Do not access real hosts or require a display server.
+- [x] Run focused tests, full package tests, fmt and Clippy; commit `feat: add native UI state and background service worker`; independent review.
 
 ## Task 6: Verified gpui-kit application integration
+
+**Status:** Desktop source implemented at `2c2a332` and under independent review. Eleven isolated path/reorder/document tests and syntax formatting passed. GUI dependency resolution/typecheck/lockfile and native OS pre-close confirmation remain blocked; this task is not complete.
 
 **Current gate:** Source evidence available from the user-provided checkout; proceed after Task 5 review. Use the fixed revision and API references in `docs/gpui-kit-integration.md`. Resolve dependencies offline first; compilation/lockfile generation remains a distinct gate if transitive dependencies are missing. Never invent GPUI APIs or lockfile checksums.
 
