@@ -1,6 +1,6 @@
 use std::{
     env, fs,
-    io::{Read, Seek, SeekFrom},
+    io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
     process::{Command, ExitCode},
     sync::atomic::{AtomicU64, Ordering},
@@ -16,6 +16,7 @@ const TARGET_TRIPLES: [&str; 6] = [
 ];
 
 static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
+static NEXT_PUBLISH: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Architecture {
@@ -478,20 +479,87 @@ fn inspect_binary(path: &Path) -> Result<(Platform, Architecture), String> {
 }
 
 fn copy_artifact(source: &Path, destination: &Path) -> Result<(), String> {
+    publish_artifact_with(source, destination, |temporary| {
+        preserve_executable_mode(source, temporary)
+    })
+}
+
+fn publish_artifact_with<F>(source: &Path, destination: &Path, finalize: F) -> Result<(), String>
+where
+    F: FnOnce(&Path) -> Result<(), String>,
+{
+    if path_entry_exists(destination)? {
+        return Err(format!(
+            "helper destination {} already exists",
+            destination.display()
+        ));
+    }
     let parent = destination
         .parent()
         .ok_or_else(|| "helper destination has no parent".to_owned())?;
     fs::create_dir_all(parent)
         .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
-    fs::copy(source, destination).map_err(|error| {
-        format!(
-            "cannot copy helper from {} to {}: {error}",
-            source.display(),
+
+    let temporary = parent.join(format!(
+        ".hosts-helper.tmp-{}-{}",
+        std::process::id(),
+        NEXT_PUBLISH.fetch_add(1, Ordering::Relaxed)
+    ));
+    let copied = (|| {
+        let mut input = fs::File::open(source)
+            .map_err(|error| format!("cannot open helper {}: {error}", source.display()))?;
+        let mut output = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temporary)
+            .map_err(|error| format!("cannot create {}: {error}", temporary.display()))?;
+        io::copy(&mut input, &mut output).map_err(|error| {
+            format!(
+                "cannot copy helper from {} to {}: {error}",
+                source.display(),
+                temporary.display()
+            )
+        })?;
+        output
+            .sync_all()
+            .map_err(|error| format!("cannot flush {}: {error}", temporary.display()))?;
+        drop(output);
+        finalize(&temporary)
+    })();
+    if let Err(error) = copied {
+        let _ = fs::remove_file(&temporary);
+        return Err(error);
+    }
+    if path_entry_exists(destination)? {
+        let _ = fs::remove_file(&temporary);
+        return Err(format!(
+            "helper destination {} appeared during publish",
             destination.display()
-        )
-    })?;
-    preserve_executable_mode(source, destination)?;
+        ));
+    }
+    if let Err(error) = fs::hard_link(&temporary, destination) {
+        let _ = fs::remove_file(&temporary);
+        return Err(format!(
+            "cannot atomically publish helper to {}: {error}",
+            destination.display()
+        ));
+    }
+    if let Err(error) = fs::remove_file(&temporary) {
+        let _ = fs::remove_file(destination);
+        return Err(format!(
+            "cannot clean temporary helper {}: {error}",
+            temporary.display()
+        ));
+    }
     Ok(())
+}
+
+fn path_entry_exists(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("cannot inspect {}: {error}", path.display())),
+    }
 }
 
 fn copy_with_mode(source: &Path, destination: &Path, mode: u32) -> Result<(), String> {
@@ -755,6 +823,35 @@ mod tests {
         assert!(inspect_binary(&truncated).is_err());
         assert!(inspect_binary(&fat_macho).is_err());
         assert!(inspect_binary(&bad_pe).is_err());
+    }
+
+    #[test]
+    fn helper_publish_rejects_preexisting_destination_without_overwriting_it() {
+        let fixture = Fixture::new("publish-existing");
+        let source = fixture.write("source-helper", b"new helper");
+        let destination = fixture.write("published-helper", b"existing helper");
+
+        let error = publish_artifact_with(&source, &destination, |_| Ok(())).unwrap_err();
+
+        assert!(error.contains("already exists"));
+        assert_eq!(fs::read(destination).unwrap(), b"existing helper");
+    }
+
+    #[test]
+    fn helper_publish_cleans_temporary_file_after_postcopy_failure() {
+        let fixture = Fixture::new("publish-cleanup");
+        let source = fixture.write("source-helper", b"helper payload");
+        let output = fixture.path("output");
+        let destination = output.join("hosts-helper");
+
+        let error = publish_artifact_with(&source, &destination, |_| {
+            Err("injected post-copy failure".to_owned())
+        })
+        .unwrap_err();
+
+        assert_eq!(error, "injected post-copy failure");
+        assert!(!destination.exists());
+        assert_eq!(fs::read_dir(output).unwrap().count(), 0);
     }
 
     fn stage_options(

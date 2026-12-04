@@ -15,6 +15,7 @@ env:
 jobs:
   independent-packages:
     name: Independent packages / ${{ matrix.target }} / Rust ${{ matrix.toolchain }}
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -40,14 +41,17 @@ jobs:
           - target: aarch64-apple-darwin
             runner: [self-hosted, my-hosts-macos-arm64]
     runs-on: ${{ matrix.runner }}
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout v4.2.2; tag-to-SHA provenance must be re-audited externally.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Install Rust ${{ matrix.toolchain }}
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ matrix.toolchain }}
-          targets: ${{ matrix.target }}
-          components: rustfmt, clippy
+        shell: bash
+        run: |
+          rustup toolchain install "${{ matrix.toolchain }}" --profile minimal
+          rustup component add --toolchain "${{ matrix.toolchain }}" rustfmt clippy
+          rustup target add --toolchain "${{ matrix.toolchain }}" "${{ matrix.target }}"
       - name: Record compiler
         run: rustc --version --verbose
       - name: Format independent packages and xtask
@@ -92,6 +96,7 @@ jobs:
 
   desktop-and-native-stage:
     name: Mandatory desktop / ${{ matrix.target }} / Rust ${{ matrix.toolchain }}
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -123,14 +128,17 @@ jobs:
             runner: [self-hosted, my-hosts-macos-arm64]
             stage: dist/stage/aarch64-apple-darwin
     runs-on: ${{ matrix.runner }}
+    env:
+      RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout v4.2.2; tag-to-SHA provenance must be re-audited externally.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Install Rust ${{ matrix.toolchain }}
-        uses: dtolnay/rust-toolchain@master
-        with:
-          toolchain: ${{ matrix.toolchain }}
-          targets: ${{ matrix.target }}
-          components: rustfmt, clippy
+        shell: bash
+        run: |
+          rustup toolchain install "${{ matrix.toolchain }}" --profile minimal
+          rustup component add --toolchain "${{ matrix.toolchain }}" rustfmt clippy
+          rustup target add --toolchain "${{ matrix.toolchain }}" "${{ matrix.target }}"
       - name: Format desktop source
         run: cargo fmt --manifest-path crates/hosts-desktop/Cargo.toml --check
       - name: Mandatory locked desktop unit tests
@@ -204,7 +212,8 @@ jobs:
         run: dpkg-deb --root-owner-group --build "${{ matrix.stage }}" "dist/my-hosts-${{ matrix.target }}.deb"
       - name: Upload staged or native package payload
         if: matrix.toolchain == 'stable'
-        uses: actions/upload-artifact@v4
+        # actions/upload-artifact v4.6.2; tag-to-SHA provenance must be re-audited externally.
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: my-hosts-${{ matrix.target }}
           path: |

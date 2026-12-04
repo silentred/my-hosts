@@ -7,11 +7,11 @@ My Hosts is a Rust-native desktop hosts manager for Windows, Linux, and macOS on
 - **Current** is a read-only snapshot of the system hosts file.
 - **RecordSets** are editable, enabled or disabled, and ordered by priority. For conflicts between enabled sets, the higher set wins; within one set, the last mapping wins. IPv4 and IPv6 entries may coexist.
 - First-run initialization copies the current hosts content into an enabled **Local** set and preserves the original backup through the transactional store.
-- Saving changes local state. Changes to enabled sets are then applied through the short-lived, fixed-purpose helper. The desktop always runs as the current user; it does not install or run a privileged service.
+- Saving a disabled RecordSet commits only local configuration. Saving an enabled RecordSet writes through the short-lived, fixed-purpose helper and commits the candidate configuration only after verified system readback. The desktop always runs as the current user; it does not install or run a privileged service.
 - The saved configuration and applied system content are distinct states. External edits, permission cancellation, a digest conflict, or an interrupted replacement remain visible and require refresh, import, reapply, or recovery rather than being hidden.
 - Permission prompts come from the operating system. Cancelling a prompt does not discard the draft. A successful hosts readback does not flush application or OS DNS caches.
 
-Importing an external hosts file creates an editable RecordSet; it does not silently replace the system file. Keep the Local set or an exported copy when testing priority changes. Empty effective output requires explicit confirmation.
+`ImportExternal` creates an enabled, highest-priority RecordSet and applies the full merged result, including non-conflicting mappings from lower-priority enabled sets. It does not discard those lower sets. Keep the Local set or an exported copy when testing priority changes. Empty effective output requires explicit confirmation.
 
 ## Delivery status
 
@@ -30,16 +30,19 @@ A helper-only archive is not a My Hosts desktop product. A distributable payload
 
 ## Development
 
-Start with the independent offline checks:
+Optionally prefetch locked dependencies, then run the independent checks from any normal Cargo setup:
 
 ```sh
-export CARGO_HOME=/tmp/my-hosts-task1-cargo
-export CARGO_TARGET_DIR=/tmp/my-hosts-target
-cargo test --manifest-path crates/hosts-core/Cargo.toml --locked --offline
-cargo test --manifest-path crates/hosts-helper/Cargo.toml --locked --offline
-cargo test --manifest-path crates/hosts-platform/Cargo.toml --locked --offline
-cargo test --manifest-path crates/hosts-ui/Cargo.toml --locked --offline
-cargo test --manifest-path crates/xtask/Cargo.toml --locked --offline
+cargo fetch --manifest-path crates/hosts-core/Cargo.toml --locked
+cargo fetch --manifest-path crates/hosts-helper/Cargo.toml --locked
+cargo fetch --manifest-path crates/hosts-platform/Cargo.toml --locked
+cargo fetch --manifest-path crates/hosts-ui/Cargo.toml --locked
+cargo fetch --manifest-path crates/xtask/Cargo.toml --locked
+cargo test --manifest-path crates/hosts-core/Cargo.toml --locked
+cargo test --manifest-path crates/hosts-helper/Cargo.toml --locked
+cargo test --manifest-path crates/hosts-platform/Cargo.toml --locked
+cargo test --manifest-path crates/hosts-ui/Cargo.toml --locked
+cargo test --manifest-path crates/xtask/Cargo.toml --locked
 ```
 
 See [development instructions](docs/development.md) for target builds and staging, [platform validation](docs/platform-validation.md) for the evidence matrix and protected install contract, and [gpui-kit integration](docs/gpui-kit-integration.md) for the current GUI dependency blocker.

@@ -57,6 +57,6 @@ Before release, every row must record actual compiler output, locked independent
 
 ## CI meaning
 
-The workflow uses native self-hosted labels documented in [development.md](development.md). Independent package jobs run even while the desktop gate is blocked. The desktop job always runs format, locked unit tests, locked Clippy with warnings denied, and a locked release build; absence of the lockfile is a visible failure, not an optional skip. These tests do not replace a real-window smoke or native close interception. Staging follows only a successful desktop and same-target helper build, so CI cannot publish a helper-only product.
+The workflow uses native self-hosted labels documented in [development.md](development.md). Fork pull requests are rejected at the job boundary before self-hosted runner allocation; no `pull_request_target` workflow is used. Independent package jobs run even while the desktop gate is blocked. The desktop job always runs format, locked unit tests, locked Clippy with warnings denied, and a locked release build; absence of the lockfile is a visible failure, not an optional skip. These tests do not replace a real-window smoke or native close interception. Staging follows only a successful desktop and same-target helper build, so CI cannot publish a helper-only product.
 
 Artifacts from CI are unsigned verification payloads. A green compile/stage job is not evidence of installation safety, GUI operation, authorization behavior, signing, notarization, or DNS-cache refresh.
