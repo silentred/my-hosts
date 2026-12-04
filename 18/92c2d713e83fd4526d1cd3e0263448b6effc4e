@@ -1,0 +1,99 @@
+.gitignore
+  s_ce0267a9a605f1::t_3f527459f3859d 4-5
+crates/xtask/src/main.rs
+  s_ce0267a9a605f1::t_6286ef7eb03366 69
+  s_ce0267a9a605f1::t_6659481fb5fdb0 1-2,4-68,70-108
+  s_ce0267a9a605f1::t_7beea87d0c43f2 3
+crates/hosts-helper/tests/replace.rs
+  s_ce0267a9a605f1::t_5649ecd2e199a3 73-81,84-88
+  s_ce0267a9a605f1::t_b5f7bd1e59e26c 1-2,37,43-47
+  s_ce0267a9a605f1::t_7f8cffa08c19b0 3-23,26-36,38-42,48-56,63-65,72
+  s_ce0267a9a605f1::t_6286ef7eb03366 82-83
+  s_ce0267a9a605f1::t_051a6ab36522fe 24-25,57-62,66-71
+crates/hosts-helper/tests/protocol.rs
+  s_ce0267a9a605f1::t_7f8cffa08c19b0 3-71,81-82,85,87-91,93-94
+  s_ce0267a9a605f1::t_630e104f446e25 72-80,83-84,86,92
+  s_ce0267a9a605f1::t_b5f7bd1e59e26c 1-2
+crates/hosts-helper/src/replace.rs
+  s_ce0267a9a605f1::t_88475c36cbe9bb 1-15
+crates/hosts-platform/src/lib.rs
+  s_ce0267a9a605f1::t_0e63d968bfba47 159,162-169
+  s_ce0267a9a605f1::t_bd74d63018d087 160-161
+  s_ce0267a9a605f1::t_051a6ab36522fe 89-96
+  s_ce0267a9a605f1::t_7629d590ec6878 1-81,83-88,97-158,170-179
+  s_ce0267a9a605f1::t_0bc8b05b37d5a8 82,180-189
+crates/hosts-helper/src/main.rs
+  s_ce0267a9a605f1::t_88475c36cbe9bb 1-7,12-15,24-26,35-42,47-52
+  s_ce0267a9a605f1::t_051a6ab36522fe 8-11,16-23,27-34,43-46
+crates/hosts-platform/src/linux.rs
+  s_ce0267a9a605f1::t_36e0f8ed6ed8a6 1,3,5-13,17-18
+  s_ce0267a9a605f1::t_7629d590ec6878 2,4,14-16,19-45
+crates/hosts-platform/src/windows.rs
+  s_ce0267a9a605f1::t_7629d590ec6878 1-59,64,69-71,76-81,86-87,92-99
+  s_ce0267a9a605f1::t_051a6ab36522fe 60-63,65-68,72-75,82-85,88-91
+crates/hosts-core/src/store.rs
+  s_ce0267a9a605f1::t_bd74d63018d087 321-332
+crates/hosts-helper/src/replace/unix.rs
+  s_ce0267a9a605f1::t_f0e530a319f0f6 59-70
+  s_ce0267a9a605f1::t_6286ef7eb03366 184
+  s_ce0267a9a605f1::t_630e104f446e25 346
+  s_ce0267a9a605f1::t_5eba7399958c68 22,58
+  s_ce0267a9a605f1::t_051a6ab36522fe 4-7,14-17,23-25,27-29,34-36,39-42,45-48,51-54,81-93,95-97,110-116,119-125,128-134,137-143,147-153,160-163,168-171,173-174,176-178,186-187,189,198-202,206-209,221-225,228-231,237-239,242-255,259-263,266-270,272-274,277-283,285-288,294-298,300-321,327-331,335-339,348-354,356-378,380-394,396-410,417-421,423-424,429-430
+  s_ce0267a9a605f1::t_108a075c77e4d3 185,188
+  s_ce0267a9a605f1::t_88475c36cbe9bb 1-3,8-13,18-21,26,30-33,37-38,43-44,49-50,55-57,71-80,94,98-109,117-118,126-127,135-136,144-146,154-159,164-167,172,175,179-183,190-197,203-205,210-220,226-227,232-236,240-241,256-258,264-265,271,275-276,284,289-293,299,322-326,332-334,340-345,347,355,379,395,411-416,422,425-428,431-432
+crates/hosts-platform/Cargo.toml
+  s_ce0267a9a605f1::t_7f8cffa08c19b0 1-17
+crates/hosts-platform/tests/arguments.rs
+  s_ce0267a9a605f1::t_051a6ab36522fe 25-30
+  s_ce0267a9a605f1::t_36e0f8ed6ed8a6 3,12-24,31
+  s_ce0267a9a605f1::t_7f8cffa08c19b0 1-2,4-11,32-40
+crates/hosts-helper/src/lib.rs
+  s_ce0267a9a605f1::t_0e63d968bfba47 11,23-29
+  s_ce0267a9a605f1::t_9c5c0096021223 18
+  s_ce0267a9a605f1::t_88475c36cbe9bb 1-10,12-17,19-22,30-31
+crates/xtask/Cargo.toml
+  s_ce0267a9a605f1::t_6659481fb5fdb0 1-7
+crates/hosts-helper/src/replace/windows.rs
+  s_ce0267a9a605f1::t_5eba7399958c68 48,80
+  s_ce0267a9a605f1::t_3e3a234e6eb31a 1-9,11-13,18-23,29-31,38-47,51-54,59-60,65,68,73-74,78-79,103-104,110,115-119,131,140,150,158,168-173
+  s_ce0267a9a605f1::t_051a6ab36522fe 10,14-17,24-28,32-37,49-50,55-58,61-64,66-67,69-72,75-77,81-102,105-109,111-114,120-130,132-139,141-149,151-157,159-167
+crates/hosts-core/src/lib.rs
+  s_ce0267a9a605f1::t_bd74d63018d087 17-18
+crates/hosts-platform/src/macos.rs
+  s_ce0267a9a605f1::t_051a6ab36522fe 46-49
+  s_ce0267a9a605f1::t_7629d590ec6878 2,4-9,20-23,26-45,50-52
+  s_ce0267a9a605f1::t_36e0f8ed6ed8a6 1,3,10-19,24-25
+docs/platform-validation.md
+  s_ce0267a9a605f1::t_1d3110f4f6f37b 1-6,8-9,11-38
+  s_ce0267a9a605f1::t_6659481fb5fdb0 7,10
+crates/hosts-helper/Cargo.toml
+  s_ce0267a9a605f1::t_7a5fb27afa1235 13-15
+  s_ce0267a9a605f1::t_7f8cffa08c19b0 1-12,16-17
+crates/hosts-helper/src/protocol.rs
+  s_ce0267a9a605f1::t_051a6ab36522fe 34-37,88-92,105-110,125-130,140-142,144-147,178-180,186-189
+  s_ce0267a9a605f1::t_88475c36cbe9bb 1-33,38-52,54-87,93-104,111-124,131-139,143,148-171,175-177,190,193-194
+  s_ce0267a9a605f1::t_bd74d63018d087 172-174,181-185,191-192
+  s_ce0267a9a605f1::t_5eba7399958c68 53
+crates/hosts-helper/Cargo.lock
+  s_ce0267a9a605f1::t_09ede61c396e38 1-296
+crates/hosts-platform/Cargo.lock
+  s_ce0267a9a605f1::t_7ed18e361a989c 1-307
+crates/xtask/Cargo.lock
+  s_ce0267a9a605f1::t_136f8f38003517 1-7
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "1892c2d713e83fd4526d1cd3e0263448b6effc4e",
+  "prompts": {},
+  "sessions": {
+    "s_ce0267a9a605f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fb5-d87d-7a61-805d-e174bc587559",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
