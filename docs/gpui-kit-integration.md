@@ -8,6 +8,7 @@ GUI 框架由用户指定为 [longbridge/gpui-kit](https://github.com/longbridge
 
 - origin 为 `https://github.com/longbridge/gpui-kit`，固定 commit 为 `0cd3867e6f44e39b164b1eeb802a1fc970689b75`（`v0.12.0-61-g0cd3867e`）。
 - `crates/kit` 中的 Cargo package 为 `gpui-kit` 0.12.0，Rust import 为 `gpui_kit`；重导出 GPUI、Base、Component 和 Assets。
+- `crates/kit/Cargo.toml` 声明 `license = "Apache-2.0"`；仓库根 `LICENSE-APACHE` 是 Apache License 2.0 全文，`crates/base` 与 `crates/component` 也各自包含同名许可证。该固定 revision 未找到 upstream `NOTICE` 文件。
 - 默认特性为 `gpui-pre, component, assets, x11, web-threads`；工作区固定 `gpui-pre = "=0.3.15"`。
 - 上游未声明 MSRV，CI 使用 stable；本项目 Rust 1.100.1 兼容性仍须实际编译验证。
 - 先前网络及本地代理连接被沙箱拒绝（EPERM）；本地源码解决 API 证据问题，但不证明所有传递依赖已缓存。
@@ -36,6 +37,7 @@ gpui-kit = { git = "https://github.com/longbridge/gpui-kit", rev = "0cd3867e6f44
 - `script/install-linux.sh`：Ubuntu 24.04，依赖 fontconfig、Wayland/X11、OpenSSL、zstd、ALSA、Vulkan；渲染测试使用 macOS Metal 或 Linux WGPU，Linux CI 安装 Mesa Vulkan 驱动。
 - `test-support` 特性提供 GPUI 测试支持；无显示测试不能替代真实窗口和提权验证。
 - 上游打包工作流只覆盖 gpui-shell，没有消费应用的安装器生成接口；本项目需单独实现安装包及保护 helper 的安装边界。
+- 分发桌面应用时必须在安装包/随附第三方许可证中包含 Apache-2.0 许可证副本，保留 upstream 源码及嵌入资源中的版权、专利、商标和 attribution notice；若未来固定 revision 新增 `NOTICE`，还必须按 Apache-2.0 第 4 节把其可读 attribution 一并分发。修改过的 upstream 文件需要显著标注修改。本项目当前只依赖固定 Git revision，没有把 upstream 源码修改后重新发布，但 Assets 会嵌入应用，因此发布物仍须携带相应第三方许可证。
 
 ## 尚未解除的验证阻塞
 
@@ -52,7 +54,10 @@ Kit 源码可核实 `observe_window_activation`、快捷键 actions/KeyBinding �
 - 使用 `application().with_assets(gpui_kit::assets::Assets)`、`gpui_kit::init` 和 `gpui_kit::open_window` 启动带 Base Root 的窗口。
 - 两栏布局固定显示 Current 与有序 RecordSets；初次初始化导入的 Set 名称为 Local。支持选择、创建、重命名、保存、删除确认、启停 switch、拖放以及 Alt+上/下键排序。
 - 右侧复用一个有行号且关闭 soft-wrap 的 `EditorState`。Current 和失败导入原文的恢复预览只读；RecordSet 在 active request/授权等待期间只读。恢复操作先创建一个 disabled `Recovered import` RecordSet，等待成功快照确认其新 ID，再选择它并把原文写入 Session draft 供修正；不会自动保存或应用无效内容。只有文档键或内容真正变化时调用 `set_value`，避免每次 render 清空 undo。
+- 编辑器同步同时比较 document key 与 `EditorState::value()` 的实时文本，而不是只信任上次 projection cache；因此保存成功、保存失败和 dirty-confirm save 响应在可见文本未变时不会调用 `set_value` 清空 undo，切换到不同文档时即使文本相同仍会正确重置边界。
 - diagnostics 与 override winner/loser 来源显示在编辑器下方；busy、stale、sync status 和 structured error 保持可见。
+- 只有匹配 `Session::active_request_id` 的 Worker response 才能改变 import recovery、pending recovery、错误或 editor projection；stale completion 在任何桌面副作用前即被忽略。Worker channel 断开会用 active ID 完成当前 Session request 并解除 busy，保留更具体的启动错误，且清理同 ID 的 pending recovery。
+- 拖放行默认插到目标行之前，列表末尾另有 typed terminal drop target，因此第一项和中间项都能移动到最后；无效、同项和已在末尾的 drop 不提交 reorder。
 - 所有修改都先经过现有 `Session` 生成带 revision/confirmation 的 typed command，再交给单一 `Worker`。完成响应只由保留的 UI task 在 UI 线程应用；Session 拒绝 stale response。
 - `Worker::spawn_with` 在后台解析 private app-data 路径、打开 Store、创建 Service、恢复事务并读取初始 Current。UI 线程不执行这些步骤。
 - 桌面 `HostsAccess` 可直接读取固定 production hosts path，但只在 `apply` 内从固定安装位置构造并验证 `SystemHosts`。因此未安装 helper 时仍可启动、查看 Current 和维护尚不触发 apply 的本地状态；任何实际 apply 都不能绕过 helper 校验。

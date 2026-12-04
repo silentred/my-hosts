@@ -15,7 +15,7 @@ use hosts_helper::production_hosts_path;
 use hosts_platform::SystemHosts;
 use hosts_ui::{ConfirmationIntent, Request, Response, Selection, Session, Worker};
 
-use crate::{current, dialogs, editor, ordering, paths, sidebar};
+use crate::{current, dialogs, editor, ordering, paths, sidebar, state};
 
 actions!(hosts_desktop, [Save, MoveUp, MoveDown, Quit]);
 
@@ -186,10 +186,20 @@ impl HostsDesktop {
                 Ok(None) => break,
                 Err(error) => {
                     self.worker_failed = true;
-                    if self.session.is_none() {
-                        self.startup_error = Some(error);
+                    if let Some(session) = &mut self.session {
+                        if let Some(id) = state::complete_disconnect(session, error.clone()) {
+                            if self
+                                .pending_recovery
+                                .as_ref()
+                                .is_some_and(|pending| pending.request_id == id)
+                            {
+                                self.pending_recovery = None;
+                            }
+                        } else {
+                            self.ui_error = Some(error);
+                        }
                     } else {
-                        self.ui_error = Some(error);
+                        state::preserve_startup_error(&mut self.startup_error, error);
                     }
                     cx.notify();
                     break;
@@ -212,6 +222,13 @@ impl HostsDesktop {
             return;
         }
 
+        let Some(session) = &self.session else {
+            return;
+        };
+        if !state::response_matches(session, response.id) {
+            return;
+        }
+
         if response
             .result
             .as_ref()
@@ -222,6 +239,10 @@ impl HostsDesktop {
         }
         self.ui_error = None;
         let succeeded = response.result.is_ok();
+        let previous_selection = self
+            .session
+            .as_ref()
+            .map(|session| session.selection().clone());
         if let Some(session) = &mut self.session {
             session.complete(response.id, response.result, response.observed);
             if session.take_close_ready() {
@@ -234,11 +255,7 @@ impl HostsDesktop {
             .as_ref()
             .is_some_and(|pending| pending.request_id == response.id)
         {
-            let pending = self
-                .pending_recovery
-                .take()
-                .expect("matching recovery request was checked");
-            if succeeded {
+            if let (true, Some(pending)) = (succeeded, self.pending_recovery.take()) {
                 let new_id = self.session.as_ref().and_then(|session| {
                     session
                         .snapshot()
@@ -255,7 +272,17 @@ impl HostsDesktop {
                         self.show_import_recovery = false;
                     }
                 }
+            } else {
+                self.pending_recovery = None;
             }
+        }
+        if self
+            .session
+            .as_ref()
+            .zip(previous_selection.as_ref())
+            .is_some_and(|(session, previous)| session.selection() != previous)
+        {
+            self.show_import_recovery = false;
         }
         self.sync_name(window, cx);
         self.sync_editor(window, cx);
@@ -267,9 +294,8 @@ impl HostsDesktop {
             return;
         };
         let document = editor::document(session, self.show_import_recovery);
-        if self.rendered_document.as_ref().is_none_or(|rendered| {
-            rendered.key != document.key || rendered.content != document.content
-        }) {
+        let actual_content = self.editor_state.read(cx).value().to_string();
+        if editor::needs_reset(self.rendered_document.as_ref(), &actual_content, &document) {
             self.editor_state.update(cx, |state, cx| {
                 state.set_value(document.content.clone(), window, cx);
             });
@@ -322,12 +348,12 @@ impl HostsDesktop {
     }
 
     fn select(&mut self, target: Selection, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_import_recovery = false;
-        let result = self
-            .session
-            .as_mut()
-            .ok_or_else(|| AppError::new("not_ready", "desktop state is still loading"))
-            .and_then(|session| session.select(target));
+        let result = match &mut self.session {
+            Some(session) => {
+                state::select_projection(session, &mut self.show_import_recovery, target)
+            }
+            None => Err(AppError::new("not_ready", "desktop state is still loading")),
+        };
         if let Err(error) = result {
             if self
                 .session
@@ -454,9 +480,14 @@ impl HostsDesktop {
                 return;
             }
         };
-        let request_id = session
-            .active_request_id()
-            .expect("begin_create activates a request");
+        let Some(request_id) = session.active_request_id() else {
+            self.ui_error = Some(AppError::new(
+                "request_not_active",
+                "recovery creation did not activate a service request",
+            ));
+            cx.notify();
+            return;
+        };
         match self.worker.send(Request::Change {
             id: request_id,
             command,
@@ -571,10 +602,18 @@ impl HostsDesktop {
         let Some(session) = &mut self.session else {
             return;
         };
+        let previous_selection = session.selection().clone();
         let result = session.confirm_dirty_discard();
         match result {
             Ok(true) => cx.quit(),
             Ok(false) => {
+                if self
+                    .session
+                    .as_ref()
+                    .is_some_and(|session| session.selection() != &previous_selection)
+                {
+                    self.show_import_recovery = false;
+                }
                 self.sync_name(window, cx);
                 self.sync_editor(window, cx);
                 cx.notify();
@@ -671,6 +710,7 @@ impl HostsDesktop {
                     )
             })
             .collect::<Vec<_>>();
+        let terminal_ids = ids.clone();
 
         v_flex()
             .w(px(320.))
@@ -717,7 +757,24 @@ impl HostsDesktop {
                     .overflow_y_scroll()
                     .px_2()
                     .gap_1()
-                    .children(rows),
+                    .children(rows)
+                    .child(
+                        div()
+                            .id("record-set-terminal-drop")
+                            .h(px(24.))
+                            .text_xs()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("拖到此处移至末尾")
+                            .on_drop(cx.listener(
+                                move |this, drag: &sidebar::DraggedSet, _, cx| {
+                                    if let Some(reordered) =
+                                        ordering::move_to_end(&terminal_ids, &drag.id)
+                                    {
+                                        this.reorder(reordered, cx);
+                                    }
+                                },
+                            )),
+                    ),
             )
             .child(
                 v_flex()
