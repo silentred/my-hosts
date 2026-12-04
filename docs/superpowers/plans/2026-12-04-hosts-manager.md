@@ -12,6 +12,8 @@
 
 ## Global Constraints
 
+- Rust 最低编译版本为 **1.100.1**，支持使用该版本或更高版本编译；所有 Rust Cargo 包声明 `rust-version = "1.100.1"`，CI 覆盖该最低版本及较新的 stable 工具链。
+
 - 使用 Tauri 2 构建本地 hosts 管理 GUI，采用 React、TypeScript 前端与 Rust 后端。
 - 支持 Windows、Linux、macOS（darwin），各自支持 amd64（x86_64）与 arm64（aarch64），共六个组合。
 - GUI 始终以普通用户权限运行。
