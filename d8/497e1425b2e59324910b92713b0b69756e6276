@@ -1,0 +1,20 @@
+crates/hosts-helper/tests/protocol.rs
+  s_ce0267a9a605f1::t_b1242d449fe644 3-4,39-70
+  s_ce0267a9a605f1::t_244a006e35eeb8 71-72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "d8497e1425b2e59324910b92713b0b69756e6276",
+  "prompts": {},
+  "sessions": {
+    "s_ce0267a9a605f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fb5-d87d-7a61-805d-e174bc587559",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
