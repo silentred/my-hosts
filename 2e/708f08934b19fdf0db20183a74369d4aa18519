@@ -1,0 +1,14 @@
+docs/superpowers/specs/2026-12-04-hosts-manager-design.md
+  h_c0d7905c95f933 1-108
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "2e708f08934b19fdf0db20183a74369d4aa18519",
+  "prompts": {},
+  "humans": {
+    "h_c0d7905c95f933": {
+      "author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
