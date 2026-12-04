@@ -1,0 +1,31 @@
+crates/hosts-core/tests/store.rs
+  s_ce0267a9a605f1::t_3eb8245395a704 203-236
+crates/hosts-core/src/store.rs
+  s_ce0267a9a605f1::t_e31b7712230ff2 361
+  s_ce0267a9a605f1::t_3faff4682dbb8a 143
+  s_ce0267a9a605f1::t_859856a4997e2f 351
+  s_ce0267a9a605f1::t_28b89e6b8cc623 27,116,137,173,181-186,198-200,243-246,252,290-291,302-350,352-358
+  s_ce0267a9a605f1::t_ce0931083f08fb 362
+  s_ce0267a9a605f1::t_3eb8245395a704 359,378-412
+  s_ce0267a9a605f1::t_daaa2d89b5f7fa 360
+crates/hosts-core/Cargo.toml
+  s_ce0267a9a605f1::t_3eb8245395a704 5
+crates/hosts-core/src/store/windows_security.rs
+  s_ce0267a9a605f1::t_ce0931083f08fb 1-340
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "a737bb2bf888a69e79465f8734b82321125b2e67",
+  "prompts": {},
+  "sessions": {
+    "s_ce0267a9a605f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fb5-d87d-7a61-805d-e174bc587559",
+        "model": "gpt-5.6-sol"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
