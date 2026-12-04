@@ -11,6 +11,8 @@ pub struct AppError {
     pub message: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub diagnostics: Vec<Diagnostic>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<String>,
 }
 
 impl AppError {
@@ -19,6 +21,7 @@ impl AppError {
             code: code.into(),
             message: message.into(),
             diagnostics: Vec::new(),
+            draft: None,
         }
     }
 
@@ -31,7 +34,13 @@ impl AppError {
             code: code.into(),
             message: message.into(),
             diagnostics,
+            draft: None,
         }
+    }
+
+    pub fn with_draft(mut self, draft: impl Into<String>) -> Self {
+        self.draft = Some(draft.into());
+        self
     }
 }
 

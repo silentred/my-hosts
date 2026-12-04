@@ -2,15 +2,17 @@ mod error;
 mod merge;
 mod model;
 mod parse;
+mod service;
 mod store;
 
 pub use error::AppError;
 pub use merge::merge;
 pub use model::{
-    Config, Diagnostic, MergeResult, Origin, Override, ParsedLine, ParsedRecord, ParsedSet,
-    Pending, RecordSet,
+    Change, CommandEnvelope, Config, Diagnostic, MergeResult, Origin, Override, ParsedLine,
+    ParsedRecord, ParsedSet, Pending, RecordSet, Snapshot, SyncStatus,
 };
 pub use parse::parse;
+pub use service::{HostsAccess, Service};
 pub use store::Store;
 
 use sha2::{Digest, Sha256};
