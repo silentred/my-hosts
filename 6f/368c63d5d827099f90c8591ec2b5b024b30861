@@ -1,0 +1,23 @@
+crates/xtask/src/main.rs
+  s_ce0267a9a605f1::t_2438e6692bac18 937-938
+  s_ce0267a9a605f1::t_171674ba6d38ec 513-532,545-547,551,556,558-560,572,575-577,581,587-588,594
+  s_ce0267a9a605f1::t_27b5fe69b342a9 212-243,257,510,512
+  s_ce0267a9a605f1::t_e50e1150e6abc8 673,905-936,939-943
+  s_ce0267a9a605f1::t_580f128243bb9d 511,944
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "6f368c63d5d827099f90c8591ec2b5b024b30861",
+  "prompts": {},
+  "sessions": {
+    "s_ce0267a9a605f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fb5-d87d-7a61-805d-e174bc587559",
+        "model": "gpt-5.6-sol"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
