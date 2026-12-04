@@ -1,0 +1,22 @@
+docs/gpui-kit-integration.md
+  s_ce0267a9a605f1::t_405fe6cb64ea24 27,36-40
+  s_ce0267a9a605f1::t_bb22c4bc4a7d19 41
+docs/superpowers/plans/2026-12-04-hosts-manager.md
+  s_ce0267a9a605f1::t_f3a60d55b1800d 188-189
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "cd37f9fecaf146f2d97a1be5cb57cee195f10634",
+  "prompts": {},
+  "sessions": {
+    "s_ce0267a9a605f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fb5-d87d-7a61-805d-e174bc587559",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
