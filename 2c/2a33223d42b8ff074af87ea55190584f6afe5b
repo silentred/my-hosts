@@ -1,0 +1,52 @@
+crates/hosts-desktop/src/main.rs
+  s_ce0267a9a605f1::t_8fa28fe39d9037 1-4,6-11
+  s_ce0267a9a605f1::t_b8cb98f789d965 5
+crates/hosts-desktop/src/current.rs
+  s_ce0267a9a605f1::t_8fa28fe39d9037 1-13
+crates/hosts-desktop/src/paths.rs
+  s_ce0267a9a605f1::t_12c69d79e2824a 112-127,129-160,188-202,204-207
+  s_ce0267a9a605f1::t_437b6a921ed211 1-42,44,50,52-53,56-57,61-63,65-69,72-79,97-98,105,108-111,203
+  s_ce0267a9a605f1::t_3f98396b6a3cf2 161,163-178,184-187
+  s_ce0267a9a605f1::t_dc3be9f6e2d94b 51,54-55,58-60,70-71,80-81,83-96,99-104,106-107
+  s_ce0267a9a605f1::t_646bf3a8beaa1a 43,45-49,64,82,128,162,179-183
+crates/hosts-desktop/Cargo.toml
+  s_ce0267a9a605f1::t_8fa28fe39d9037 1-13
+crates/hosts-desktop/src/dialogs.rs
+  s_ce0267a9a605f1::t_8fa28fe39d9037 1-42
+crates/hosts-desktop/src/app.rs
+  s_ce0267a9a605f1::t_18142ff85e4245 1-17,19-26,33-69,71-99,101-144,159-171,173-200,202-214,221-222,225-229,258-259,261-299,301-360,366-406,412-417,475-508,510-555,559,565-570,575-624,627-646,649-710,712,721-758,760-778,785-817,831-956,963-978,980-988
+  s_ce0267a9a605f1::t_76d4d244879f93 27-32,70,172,224,230-257,418-474,819-825,829-830
+  s_ce0267a9a605f1::t_afac879f89bdeb 18,223,509,648,711
+  s_ce0267a9a605f1::t_9725ece3d7d78d 556-558,560-564,571-574
+  s_ce0267a9a605f1::t_646bf3a8beaa1a 145-158,201,215-220,300,361-365,407-411,625-626,713-720,759,779-784,957-962,979
+  s_ce0267a9a605f1::t_3e58a35dd14da6 100,647,826-828
+  s_ce0267a9a605f1::t_9bcf272cc1a1ff 260
+  s_ce0267a9a605f1::t_ab6008b001325f 818
+docs/gpui-kit-integration.md
+  s_ce0267a9a605f1::t_cf2cc9f7f503b7 15,29-33,46-52,55-62,80
+  s_ce0267a9a605f1::t_582b09dda3a7b2 53-54
+crates/hosts-desktop/src/ordering.rs
+  s_ce0267a9a605f1::t_b8cb98f789d965 1,5-38,41-62
+  s_ce0267a9a605f1::t_3e58a35dd14da6 2-4,39-40
+crates/hosts-desktop/src/sidebar.rs
+  s_ce0267a9a605f1::t_8fa28fe39d9037 1-20
+crates/hosts-desktop/src/editor.rs
+  s_ce0267a9a605f1::t_9725ece3d7d78d 38,44-51
+  s_ce0267a9a605f1::t_8fa28fe39d9037 1-37,39-43,52-60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "2c2a33223d42b8ff074af87ea55190584f6afe5b",
+  "prompts": {},
+  "sessions": {
+    "s_ce0267a9a605f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fb5-d87d-7a61-805d-e174bc587559",
+        "model": "gpt-5.6-sol"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
