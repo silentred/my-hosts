@@ -1,0 +1,28 @@
+crates/hosts-helper/tests/protocol.rs
+  s_ce0267a9a605f1::t_de5498744a5ee1 7-10,154-157,171-172,177-178,180-207
+docs/platform-validation.md
+  s_ce0267a9a605f1::t_3b80d5b8f5f373 31,45-46
+crates/hosts-helper/src/windows_security.rs
+  s_ce0267a9a605f1::t_46464e3cda3d18 21-22,42,45,48,51-52,104,516-522,524,547-591
+  s_ce0267a9a605f1::t_4ada435ac77798 43-44,46-47,49-50,772-821,823-831,835
+  s_ce0267a9a605f1::t_8295bdf20b4827 592-593
+crates/hosts-helper/src/protocol.rs
+  s_ce0267a9a605f1::t_46464e3cda3d18 40-45,50-51,62-64,70-82,101
+  s_ce0267a9a605f1::t_35c4eccb8f8612 39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "4840d09c3e6abeccb4acad55601d2d46610742cb",
+  "prompts": {},
+  "sessions": {
+    "s_ce0267a9a605f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fb5-d87d-7a61-805d-e174bc587559",
+        "model": "gpt-5.6-sol"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
