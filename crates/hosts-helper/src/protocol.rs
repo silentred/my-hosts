@@ -1,0 +1,194 @@
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Take},
+    path::Path,
+};
+
+use hosts_core::{AppError, RecordSet, digest, parse};
+use serde::{Deserialize, Serialize};
+
+pub const MAX_REQUEST_BYTES: usize = 8 * 1024 * 1024;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Request {
+    pub version: u32,
+    pub expected_digest: String,
+    pub target_digest: String,
+    pub content: String,
+}
+
+pub fn read_request(path: &Path) -> Result<Request, AppError> {
+    if !path.is_absolute() {
+        return Err(AppError::new(
+            "invalid_request_path",
+            "request path must be absolute",
+        ));
+    }
+    let file = open_request(path)?;
+    validate_request_file(path, &file)?;
+
+    let mut bytes = Vec::new();
+    let mut bounded: Take<File> = file.take((MAX_REQUEST_BYTES + 1) as u64);
+    bounded.read_to_end(&mut bytes).map_err(|error| {
+        AppError::new(
+            "request_read_failed",
+            format!("cannot read request: {error}"),
+        )
+    })?;
+    if bytes.len() > MAX_REQUEST_BYTES {
+        return Err(AppError::new(
+            "request_too_large",
+            "request exceeds the 8 MiB limit",
+        ));
+    }
+
+    let request: Request = serde_json::from_slice(&bytes).map_err(|error| {
+        AppError::new("invalid_request", format!("invalid request JSON: {error}"))
+    })?;
+    validate_request(&request)?;
+    Ok(request)
+}
+
+pub(crate) fn validate_request(request: &Request) -> Result<(), AppError> {
+    if request.version != 1 {
+        return Err(AppError::new(
+            "invalid_request",
+            "unsupported request version",
+        ));
+    }
+    for (name, value) in [
+        ("expectedDigest", &request.expected_digest),
+        ("targetDigest", &request.target_digest),
+    ] {
+        if value.len() != 64
+            || !value
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Err(AppError::new(
+                "invalid_request",
+                format!("{name} must be a lowercase SHA-256 digest"),
+            ));
+        }
+    }
+    if digest(request.content.as_bytes()) != request.target_digest {
+        return Err(AppError::new(
+            "digest_mismatch",
+            "target digest does not match request content",
+        ));
+    }
+    let set = RecordSet {
+        id: "helper-request".to_owned(),
+        name: "helper request".to_owned(),
+        content: request.content.clone(),
+        enabled: true,
+    };
+    parse(&set).map_err(|diagnostics| {
+        AppError::with_diagnostics(
+            "invalid_hosts",
+            "request contains invalid hosts data",
+            diagnostics,
+        )
+    })?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn open_request(path: &Path) -> Result<File, AppError> {
+    use std::os::unix::fs::OpenOptionsExt;
+
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|error| {
+            AppError::new(
+                "unsafe_request",
+                format!("cannot safely open request: {error}"),
+            )
+        })
+}
+
+#[cfg(windows)]
+fn open_request(path: &Path) -> Result<File, AppError> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ,
+    };
+
+    OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .map_err(|error| {
+            AppError::new(
+                "unsafe_request",
+                format!("cannot safely open request: {error}"),
+            )
+        })
+}
+
+#[cfg(unix)]
+fn validate_request_file(path: &Path, file: &File) -> Result<(), AppError> {
+    use std::os::unix::fs::MetadataExt;
+
+    let metadata = file.metadata().map_err(|error| {
+        AppError::new("unsafe_request", format!("cannot inspect request: {error}"))
+    })?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| AppError::new("invalid_request_path", "request has no parent directory"))?;
+    let parent_metadata = fs::symlink_metadata(parent).map_err(|error| {
+        AppError::new(
+            "unsafe_request",
+            format!("cannot inspect request directory: {error}"),
+        )
+    })?;
+    if !metadata.is_file()
+        || metadata.nlink() != 1
+        || metadata.mode() & 0o077 != 0
+        || !parent_metadata.is_dir()
+        || parent_metadata.mode() & 0o077 != 0
+        || metadata.uid() != parent_metadata.uid()
+    {
+        return Err(AppError::new(
+            "unsafe_request",
+            "request must be a private, singly-linked regular file in its owner's private directory",
+        ));
+    }
+    if metadata.len() > MAX_REQUEST_BYTES as u64 {
+        return Err(AppError::new(
+            "request_too_large",
+            "request exceeds the 8 MiB limit",
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn validate_request_file(_path: &Path, file: &File) -> Result<(), AppError> {
+    use std::os::windows::fs::MetadataExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+    let metadata = file.metadata().map_err(|error| {
+        AppError::new("unsafe_request", format!("cannot inspect request: {error}"))
+    })?;
+    let parent = _path
+        .parent()
+        .ok_or_else(|| AppError::new("invalid_request_path", "request has no parent directory"))?;
+    if !metadata.is_file()
+        || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || metadata.number_of_links().unwrap_or(0) != 1
+        || metadata.len() > MAX_REQUEST_BYTES as u64
+    {
+        return Err(AppError::new(
+            "unsafe_request",
+            "request is not a bounded regular file",
+        ));
+    }
+    hosts_core::validate_current_user_path(parent, true)?;
+    hosts_core::validate_current_user_path(_path, false)?;
+    Ok(())
+}

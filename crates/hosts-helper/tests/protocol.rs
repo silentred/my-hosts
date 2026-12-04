@@ -1,0 +1,94 @@
+#![cfg(unix)]
+
+use std::{fs, os::unix::fs::PermissionsExt};
+
+use hosts_core::digest;
+use hosts_helper::protocol::{MAX_REQUEST_BYTES, Request, read_request};
+use tempfile::tempdir;
+
+fn private_dir() -> tempfile::TempDir {
+    let dir = tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    dir
+}
+
+#[test]
+fn accepts_a_valid_absolute_private_request() {
+    let dir = private_dir();
+    let path = dir.path().join("request.json");
+    let content = "127.0.0.1 localhost\n";
+    let request = Request {
+        version: 1,
+        expected_digest: digest(b"before\n"),
+        target_digest: digest(content.as_bytes()),
+        content: content.to_owned(),
+    };
+    fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    assert_eq!(read_request(&path).unwrap(), request);
+}
+
+#[test]
+fn rejects_unknown_fields_and_versions() {
+    let dir = private_dir();
+    let path = dir.path().join("request.json");
+    fs::write(
+        &path,
+        br#"{"version":2,"expectedDigest":"00","targetDigest":"00","content":"","target":"/tmp/hosts"}"#,
+    )
+    .unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    assert_eq!(read_request(&path).unwrap_err().code, "invalid_request");
+}
+
+#[test]
+fn rejects_oversized_requests_before_json_parsing() {
+    let dir = private_dir();
+    let path = dir.path().join("request.json");
+    fs::write(&path, vec![b' '; MAX_REQUEST_BYTES + 1]).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+
+    assert_eq!(read_request(&path).unwrap_err().code, "request_too_large");
+}
+
+#[test]
+fn rejects_relative_and_symlink_request_paths() {
+    let relative = read_request(std::path::Path::new("request.json")).unwrap_err();
+    assert_eq!(relative.code, "invalid_request_path");
+
+    let dir = private_dir();
+    let real = dir.path().join("real.json");
+    let link = dir.path().join("link.json");
+    fs::write(&real, b"{}").unwrap();
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    assert_eq!(read_request(&link).unwrap_err().code, "unsafe_request");
+}
+
+#[test]
+fn rejects_digest_mismatch_and_invalid_hosts_content() {
+    let dir = private_dir();
+    let invalid_content = "not-an-ip host\n";
+    let invalid_hosts = serde_json::to_vec(&Request {
+        version: 1,
+        expected_digest: "a".repeat(64),
+        target_digest: digest(invalid_content.as_bytes()),
+        content: invalid_content.to_owned(),
+    })
+    .unwrap();
+    for (name, body, expected_code) in [
+        (
+            "digest.json",
+            br#"{"version":1,"expectedDigest":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","targetDigest":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","content":"127.0.0.1 localhost\n"}"#.to_vec(),
+            "digest_mismatch",
+        ),
+        ("hosts.json", invalid_hosts, "invalid_hosts"),
+    ] {
+        let path = dir.path().join(name);
+        fs::write(&path, body).unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let error = read_request(&path).unwrap_err();
+        assert_eq!(error.code, expected_code);
+    }
+}

@@ -1,0 +1,17 @@
+[package]
+name = "hosts-helper"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100.1"
+
+[dependencies]
+hosts-core = { path = "../hosts-core" }
+libc = "0.2.191"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.145"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Storage_FileSystem", "Win32_System_SystemInformation"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

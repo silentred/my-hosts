@@ -14,6 +14,8 @@ pub use model::{
 pub use parse::parse;
 pub use service::{HostsAccess, Service};
 pub use store::Store;
+#[cfg(windows)]
+pub use store::{secure_current_user_path, validate_current_user_path};
 
 use sha2::{Digest, Sha256};
 
