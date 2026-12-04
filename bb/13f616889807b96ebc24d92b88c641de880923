@@ -1,0 +1,64 @@
+crates/hosts-ui/tests/session.rs
+  s_ce0267a9a605f1::t_70fe4c9f23a6a0 476-494
+  s_ce0267a9a605f1::t_dc05f8dc9233ad 475
+crates/hosts-core/src/lib.rs
+  s_ce0267a9a605f1::t_aaced368784ba7 2-3
+crates/hosts-ui/src/session.rs
+  s_ce0267a9a605f1::t_fbdc99b42df33b 161
+crates/hosts-core/src/macos_security.rs
+  s_ce0267a9a605f1::t_7cc8749a7422f5 100,266
+  s_ce0267a9a605f1::t_aaced368784ba7 1-4,10-16,18-24,26-33,48-56,61-71,81-93,103-110,116,120,125-129,133-168,173-178,185-194,196-198,205,217-234,239-259,264-265,267-284,297
+  s_ce0267a9a605f1::t_291e5995c4b78f 34-47,179-184
+  s_ce0267a9a605f1::t_6b9be2c4db92c5 111
+  s_ce0267a9a605f1::t_8817f4229ef1fa 117-119,130-132,195,199-204,206
+  s_ce0267a9a605f1::t_3c7c20020e7fb0 5-9,112-115,121-124,169-172,235-238,260-263
+  s_ce0267a9a605f1::t_e4cf8b03715f6d 285-296
+  s_ce0267a9a605f1::t_ddf9290c2dfab7 17,25,57-60,72-80,94-95,97-99,101-102,207-216
+  s_ce0267a9a605f1::t_f46061d3942755 96
+crates/hosts-helper/src/protocol.rs
+  s_ce0267a9a605f1::t_2f929d770a2ac1 378
+  s_ce0267a9a605f1::t_e91c81ffd39db0 355-364,367-370,372-377,379-381,388-404
+  s_ce0267a9a605f1::t_3c7c20020e7fb0 365-366,371
+  s_ce0267a9a605f1::t_291e5995c4b78f 2,414
+  s_ce0267a9a605f1::t_912554409bc2b5 382-387
+crates/hosts-core/Cargo.toml
+  s_ce0267a9a605f1::t_aaced368784ba7 13-15
+crates/hosts-platform/src/lib.rs
+  s_ce0267a9a605f1::t_47b36021bf1840 163-235
+  s_ce0267a9a605f1::t_3c7c20020e7fb0 326-332
+  s_ce0267a9a605f1::t_9168d248f2f71a 118,324-325,333-341,374-383,385,389-390,393-424
+crates/hosts-core/src/store.rs
+  s_ce0267a9a605f1::t_0883e7b131a686 312-320,329-379
+  s_ce0267a9a605f1::t_91b5eb1f9fde33 380
+crates/hosts-desktop/src/editor.rs
+  s_ce0267a9a605f1::t_291e5995c4b78f 73-74,85-138,140-148
+  s_ce0267a9a605f1::t_3c7c20020e7fb0 139
+  s_ce0267a9a605f1::t_0a1305bc8a845f 149
+docs/platform-validation.md
+  s_ce0267a9a605f1::t_0823e1d82bd7d5 31-32
+  s_ce0267a9a605f1::t_291e5995c4b78f 62
+crates/hosts-core/Cargo.lock
+  s_ce0267a9a605f1::t_92cf226fa9f275 96
+crates/hosts-helper/Cargo.lock
+  s_ce0267a9a605f1::t_707ce62b66bd24 96
+crates/hosts-platform/Cargo.lock
+  s_ce0267a9a605f1::t_4342d41a3f8c86 96
+crates/hosts-ui/Cargo.lock
+  s_ce0267a9a605f1::t_c2112bef8e7bee 96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "bb13f616889807b96ebc24d92b88c641de880923",
+  "prompts": {},
+  "sessions": {
+    "s_ce0267a9a605f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fb5-d87d-7a61-805d-e174bc587559",
+        "model": "gpt-5.6-sol"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
