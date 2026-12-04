@@ -1,0 +1,38 @@
+docs/gpui-kit-integration.md
+  s_ce0267a9a605f1::t_d87367e5ef4170 11,40
+  s_ce0267a9a605f1::t_119871edf45f82 57,59-60
+crates/hosts-desktop/src/editor.rs
+  s_ce0267a9a605f1::t_431866119bd891 69-108
+  s_ce0267a9a605f1::t_0c3f87facff6d5 18-25
+crates/hosts-desktop/src/state.rs
+  s_ce0267a9a605f1::t_04cd19c66756ae 1-29
+  s_ce0267a9a605f1::t_983260fc10b622 96-98
+  s_ce0267a9a605f1::t_18c2a5245f1adf 30-36,38-75,77-78,83-94,100-121,126-140
+  s_ce0267a9a605f1::t_20cbeed23c9e34 37,76,79-82,122-125
+  s_ce0267a9a605f1::t_789eba3a5bd027 95,99
+crates/hosts-desktop/src/ordering.rs
+  s_ce0267a9a605f1::t_00c116129f941d 29-42,83
+  s_ce0267a9a605f1::t_9aa9617760d26f 45,76-82
+crates/hosts-desktop/src/main.rs
+  s_ce0267a9a605f1::t_d35d5d1544d81c 8
+crates/hosts-desktop/src/app.rs
+  s_ce0267a9a605f1::t_20cbeed23c9e34 298,355
+  s_ce0267a9a605f1::t_d35d5d1544d81c 18,189-200,202,225-231,242-245,279-286,297,351-354,356,605,610-616,713,760-777
+  s_ce0267a9a605f1::t_85f3d663ea46e0 258,275-276,483-490
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "a07ccf548df1f5e33dbad0fcceed92cf49d6987c",
+  "prompts": {},
+  "sessions": {
+    "s_ce0267a9a605f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fb5-d87d-7a61-805d-e174bc587559",
+        "model": "gpt-5.6-sol"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
