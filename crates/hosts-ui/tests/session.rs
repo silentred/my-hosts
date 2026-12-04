@@ -140,6 +140,126 @@ fn dirty_close_can_save_then_closes_only_after_success() {
 }
 
 #[test]
+fn failed_dirty_close_save_is_not_completed_by_refresh_success() {
+    let mut session = Session::new(snapshot(0));
+    session
+        .select(Selection::RecordSet("local".into()))
+        .unwrap();
+    session.edit("127.0.0.3 close.test\n".into()).unwrap();
+    assert!(!session.request_close().unwrap());
+    session.confirm_dirty_save().unwrap();
+    let save_id = session.active_request_id().unwrap();
+    session.complete(
+        save_id,
+        Err(AppError::new("authorization_cancelled", "cancelled")),
+        Some(snapshot(0)),
+    );
+
+    let refresh_id = session.begin_refresh().unwrap();
+    session.complete(refresh_id, Ok(snapshot(0)), None);
+
+    assert!(!session.take_close_ready());
+    assert_eq!(session.selection(), &Selection::RecordSet("local".into()));
+    assert_eq!(
+        session.confirmation(),
+        Some(&ConfirmationIntent::DirtyClose)
+    );
+    assert_eq!(session.draft("local"), Some("127.0.0.3 close.test\n"));
+}
+
+#[test]
+fn failed_dirty_selection_save_is_not_completed_by_unrelated_change() {
+    let mut session = Session::new(snapshot(0));
+    session
+        .select(Selection::RecordSet("local".into()))
+        .unwrap();
+    session.edit("127.0.0.3 select.test\n".into()).unwrap();
+    session
+        .select(Selection::RecordSet("work".into()))
+        .unwrap_err();
+    session.confirm_dirty_save().unwrap();
+    let save_id = session.active_request_id().unwrap();
+    session.complete(
+        save_id,
+        Err(AppError::new("authorization_cancelled", "cancelled")),
+        Some(snapshot(0)),
+    );
+
+    session.begin_create("Unrelated".into()).unwrap();
+    let create_id = session.active_request_id().unwrap();
+    let mut after_create = snapshot(1);
+    after_create.config.sets.push(RecordSet {
+        id: "set-1".into(),
+        name: "Unrelated".into(),
+        content: String::new(),
+        enabled: false,
+    });
+    session.complete(create_id, Ok(after_create), None);
+
+    assert_eq!(session.selection(), &Selection::RecordSet("local".into()));
+    assert_eq!(
+        session.confirmation(),
+        Some(&ConfirmationIntent::DirtySelection {
+            target: Selection::RecordSet("work".into())
+        })
+    );
+    assert_eq!(session.draft("local"), Some("127.0.0.3 select.test\n"));
+}
+
+#[test]
+fn editing_after_empty_save_prompt_invalidates_captured_save_and_close() {
+    let mut session = Session::new(snapshot(0));
+    session
+        .select(Selection::RecordSet("local".into()))
+        .unwrap();
+    session.edit(String::new()).unwrap();
+    assert!(!session.request_close().unwrap());
+    session.confirm_dirty_save().unwrap();
+    let save_id = session.active_request_id().unwrap();
+    session.complete(
+        save_id,
+        Err(AppError::new(
+            "empty_confirmation_required",
+            "would empty mappings",
+        )),
+        Some(snapshot(0)),
+    );
+    assert!(matches!(
+        session.confirmation(),
+        Some(ConfirmationIntent::EmptyOutput { .. })
+    ));
+
+    session.edit("127.0.0.9 newer.test\n".into()).unwrap();
+
+    assert_eq!(session.confirmation(), None);
+    assert_eq!(
+        session.confirm_empty().unwrap_err().code,
+        "confirmation_not_pending"
+    );
+    assert!(!session.take_close_ready());
+    assert_eq!(session.draft("local"), Some("127.0.0.9 newer.test\n"));
+}
+
+#[test]
+fn editing_while_save_is_active_is_rejected_without_changing_submitted_draft() {
+    let mut session = Session::new(snapshot(0));
+    session
+        .select(Selection::RecordSet("local".into()))
+        .unwrap();
+    session.edit("127.0.0.3 submitted.test\n".into()).unwrap();
+    session.begin_save().unwrap();
+
+    assert_eq!(
+        session
+            .edit("127.0.0.4 newer.test\n".into())
+            .unwrap_err()
+            .code,
+        "request_in_progress"
+    );
+    assert_eq!(session.draft("local"), Some("127.0.0.3 submitted.test\n"));
+}
+
+#[test]
 fn successful_save_clears_only_the_saved_draft_and_commits_result() {
     let mut session = Session::new(snapshot(0));
     session

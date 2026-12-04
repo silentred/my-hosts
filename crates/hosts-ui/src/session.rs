@@ -23,9 +23,17 @@ enum ActiveRequest {
 }
 
 #[derive(Clone, Debug)]
-enum PendingTransition {
+enum Transition {
     Select(Selection),
     Close,
+}
+
+#[derive(Clone, Debug)]
+struct PendingTransition {
+    transition: Transition,
+    request_id: u64,
+    save_id: String,
+    save_content: String,
 }
 
 pub struct Session {
@@ -86,6 +94,13 @@ impl Session {
         let Selection::RecordSet(id) = &self.selection else {
             return Err(AppError::new("read_only", "Current is read-only"));
         };
+        if matches!(
+            self.confirmation,
+            Some(ConfirmationIntent::EmptyOutput { .. })
+        ) {
+            self.confirmation = None;
+            self.pending_transition = None;
+        }
         self.drafts.insert(id.clone(), content);
         self.last_error = None;
         Ok(())
@@ -160,7 +175,9 @@ impl Session {
                 "no empty-output change is awaiting confirmation",
             ));
         };
-        self.begin_change_with_confirmation(change)
+        let command = self.begin_change_with_confirmation(change)?;
+        self.rebind_pending_transition(&command);
+        Ok(command)
     }
 
     pub fn begin_refresh(&mut self) -> Result<u64, AppError> {
@@ -190,7 +207,7 @@ impl Session {
                 self.snapshot = snapshot;
                 self.current_stale = false;
                 self.last_error = None;
-                self.finish_success(&request);
+                self.finish_success(request_id, &request);
             }
             Err(error) => {
                 if let Some(snapshot) = observed {
@@ -275,10 +292,8 @@ impl Session {
     pub fn confirm_dirty_discard(&mut self) -> Result<bool, AppError> {
         self.ensure_idle()?;
         let transition = match self.confirmation.take() {
-            Some(ConfirmationIntent::DirtySelection { target }) => {
-                PendingTransition::Select(target)
-            }
-            Some(ConfirmationIntent::DirtyClose) => PendingTransition::Close,
+            Some(ConfirmationIntent::DirtySelection { target }) => Transition::Select(target),
+            Some(ConfirmationIntent::DirtyClose) => Transition::Close,
             other => {
                 self.confirmation = other;
                 return Err(AppError::new(
@@ -296,10 +311,8 @@ impl Session {
     pub fn confirm_dirty_save(&mut self) -> Result<CommandEnvelope, AppError> {
         self.ensure_idle()?;
         let transition = match self.confirmation.take() {
-            Some(ConfirmationIntent::DirtySelection { target }) => {
-                PendingTransition::Select(target)
-            }
-            Some(ConfirmationIntent::DirtyClose) => PendingTransition::Close,
+            Some(ConfirmationIntent::DirtySelection { target }) => Transition::Select(target),
+            Some(ConfirmationIntent::DirtyClose) => Transition::Close,
             other => {
                 self.confirmation = other;
                 return Err(AppError::new(
@@ -308,8 +321,19 @@ impl Session {
                 ));
             }
         };
-        self.pending_transition = Some(transition);
-        self.begin_save()
+        let command = self.begin_save()?;
+        let Change::Save { id, content } = &command.change else {
+            unreachable!("begin_save always creates a Save change");
+        };
+        self.pending_transition = Some(PendingTransition {
+            transition,
+            request_id: self
+                .active_request_id()
+                .expect("begin_save activates a request"),
+            save_id: id.clone(),
+            save_content: content.clone(),
+        });
+        Ok(command)
     }
 
     pub fn request_close(&mut self) -> Result<bool, AppError> {
@@ -394,7 +418,8 @@ impl Session {
         }
     }
 
-    fn finish_success(&mut self, request: &ActiveRequest) {
+    fn finish_success(&mut self, request_id: u64, request: &ActiveRequest) {
+        let completes_transition = self.pending_transition_matches(request_id, request);
         if let ActiveRequest::Change(command) = request {
             match &command.change {
                 Change::Save { id, content } => {
@@ -412,35 +437,74 @@ impl Session {
                 _ => {}
             }
         }
-        if let Some(transition) = self.pending_transition.take() {
-            self.apply_transition(transition);
+        if completes_transition {
+            let pending = self
+                .pending_transition
+                .take()
+                .expect("matching pending transition was checked");
+            self.confirmation = None;
+            self.apply_transition(pending.transition);
+        } else if self.pending_transition.is_some() && self.confirmation.is_none() {
+            self.restore_dirty_confirmation();
         }
-        self.confirmation = None;
     }
 
     fn restore_dirty_confirmation(&mut self) {
-        self.confirmation = self
-            .pending_transition
-            .as_ref()
-            .map(|transition| match transition {
-                PendingTransition::Select(target) => ConfirmationIntent::DirtySelection {
-                    target: target.clone(),
-                },
-                PendingTransition::Close => ConfirmationIntent::DirtyClose,
-            });
+        self.confirmation =
+            self.pending_transition
+                .as_ref()
+                .map(|pending| match &pending.transition {
+                    Transition::Select(target) => ConfirmationIntent::DirtySelection {
+                        target: target.clone(),
+                    },
+                    Transition::Close => ConfirmationIntent::DirtyClose,
+                });
     }
 
-    fn apply_transition(&mut self, transition: PendingTransition) -> bool {
+    fn apply_transition(&mut self, transition: Transition) -> bool {
         self.pending_transition = None;
         match transition {
-            PendingTransition::Select(target) => {
+            Transition::Select(target) => {
                 self.selection = target;
                 false
             }
-            PendingTransition::Close => {
+            Transition::Close => {
                 self.close_ready = true;
                 true
             }
+        }
+    }
+
+    fn pending_transition_matches(&self, request_id: u64, request: &ActiveRequest) -> bool {
+        let Some(pending) = &self.pending_transition else {
+            return false;
+        };
+        let ActiveRequest::Change(CommandEnvelope {
+            change: Change::Save { id, content },
+            ..
+        }) = request
+        else {
+            return false;
+        };
+        pending.request_id == request_id
+            && pending.save_id == *id
+            && pending.save_content == *content
+            && self.drafts.get(id) == Some(content)
+    }
+
+    fn rebind_pending_transition(&mut self, command: &CommandEnvelope) {
+        let Change::Save { id, content } = &command.change else {
+            return;
+        };
+        let Some(pending) = &mut self.pending_transition else {
+            return;
+        };
+        if pending.save_id == *id && pending.save_content == *content {
+            pending.request_id = self
+                .active
+                .as_ref()
+                .map(|(request_id, _)| *request_id)
+                .expect("confirmed empty change activates a request");
         }
     }
 }
