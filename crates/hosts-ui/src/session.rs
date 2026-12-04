@@ -207,12 +207,14 @@ impl Session {
                 self.snapshot = snapshot;
                 self.current_stale = false;
                 self.last_error = None;
+                self.clear_invalid_pending_transition();
                 self.finish_success(request_id, &request);
             }
             Err(error) => {
                 if let Some(snapshot) = observed {
                     self.snapshot = snapshot;
                     self.current_stale = false;
+                    self.clear_invalid_pending_transition();
                 } else {
                     self.current_stale = true;
                 }
@@ -302,6 +304,13 @@ impl Session {
                 ));
             }
         };
+        if !self.transition_is_valid(&transition) {
+            self.pending_transition = None;
+            return Err(AppError::new(
+                "record_set_not_found",
+                "the requested selection target no longer exists",
+            ));
+        }
         if let Selection::RecordSet(id) = &self.selection {
             self.drafts.remove(id);
         }
@@ -490,6 +499,7 @@ impl Session {
             && pending.save_id == *id
             && pending.save_content == *content
             && self.drafts.get(id) == Some(content)
+            && self.transition_is_valid(&pending.transition)
     }
 
     fn rebind_pending_transition(&mut self, command: &CommandEnvelope) {
@@ -505,6 +515,30 @@ impl Session {
                 .as_ref()
                 .map(|(request_id, _)| *request_id)
                 .expect("confirmed empty change activates a request");
+        }
+    }
+
+    fn clear_invalid_pending_transition(&mut self) {
+        let invalid = self
+            .pending_transition
+            .as_ref()
+            .is_some_and(|pending| !self.transition_is_valid(&pending.transition));
+        if !invalid {
+            return;
+        }
+        self.pending_transition = None;
+        if matches!(
+            self.confirmation,
+            Some(ConfirmationIntent::DirtySelection { .. })
+        ) {
+            self.confirmation = None;
+        }
+    }
+
+    fn transition_is_valid(&self, transition: &Transition) -> bool {
+        match transition {
+            Transition::Select(target) => self.validate_selection(target).is_ok(),
+            Transition::Close => true,
         }
     }
 }

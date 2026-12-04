@@ -207,6 +207,77 @@ fn failed_dirty_selection_save_is_not_completed_by_unrelated_change() {
 }
 
 #[test]
+fn deleting_deferred_selection_target_clears_intent_and_preserves_draft() {
+    let mut session = Session::new(snapshot(0));
+    session
+        .select(Selection::RecordSet("local".into()))
+        .unwrap();
+    session.edit("127.0.0.3 select.test\n".into()).unwrap();
+    session
+        .select(Selection::RecordSet("work".into()))
+        .unwrap_err();
+    session.confirm_dirty_save().unwrap();
+    let save_id = session.active_request_id().unwrap();
+    session.complete(
+        save_id,
+        Err(AppError::new("authorization_cancelled", "cancelled")),
+        Some(snapshot(0)),
+    );
+
+    session.request_delete("work".into()).unwrap();
+    session.confirm_delete().unwrap();
+    let delete_id = session.active_request_id().unwrap();
+    let mut after_delete = snapshot(1);
+    after_delete.config.sets.retain(|set| set.id != "work");
+    session.complete(delete_id, Ok(after_delete), None);
+
+    assert_eq!(session.selection(), &Selection::RecordSet("local".into()));
+    assert_eq!(session.confirmation(), None);
+    assert_eq!(session.draft("local"), Some("127.0.0.3 select.test\n"));
+    assert_eq!(
+        session.confirm_dirty_discard().unwrap_err().code,
+        "confirmation_not_pending"
+    );
+    assert_eq!(
+        session.confirm_dirty_save().unwrap_err().code,
+        "confirmation_not_pending"
+    );
+    assert_eq!(session.draft("local"), Some("127.0.0.3 select.test\n"));
+}
+
+#[test]
+fn observed_snapshot_missing_deferred_target_clears_intent_and_preserves_draft() {
+    let mut session = Session::new(snapshot(0));
+    session
+        .select(Selection::RecordSet("local".into()))
+        .unwrap();
+    session.edit("127.0.0.3 select.test\n".into()).unwrap();
+    session
+        .select(Selection::RecordSet("work".into()))
+        .unwrap_err();
+    session.confirm_dirty_save().unwrap();
+    let save_id = session.active_request_id().unwrap();
+    session.complete(
+        save_id,
+        Err(AppError::new("authorization_cancelled", "cancelled")),
+        Some(snapshot(0)),
+    );
+
+    let refresh_id = session.begin_refresh().unwrap();
+    let mut observed = snapshot(1);
+    observed.config.sets.retain(|set| set.id != "work");
+    session.complete(
+        refresh_id,
+        Err(AppError::new("hosts_read_failed", "refresh failed")),
+        Some(observed),
+    );
+
+    assert_eq!(session.selection(), &Selection::RecordSet("local".into()));
+    assert_eq!(session.confirmation(), None);
+    assert_eq!(session.draft("local"), Some("127.0.0.3 select.test\n"));
+}
+
+#[test]
 fn editing_after_empty_save_prompt_invalidates_captured_save_and_close() {
     let mut session = Session::new(snapshot(0));
     session
