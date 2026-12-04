@@ -1,0 +1,45 @@
+crates/hosts-core/tests/parse.rs
+  s_ce0267a9a605f1::t_e36d8b25b0fb41 78-85
+  s_ce0267a9a605f1::t_8db301b12215f4 1-77,86-87,95-109
+  s_ce0267a9a605f1::t_a672a3003cf86d 88-94
+crates/hosts-core/src/parse.rs
+  s_ce0267a9a605f1::t_a672a3003cf86d 73-76
+  s_ce0267a9a605f1::t_1afbc569f045c6 16-23
+  s_ce0267a9a605f1::t_d8b4006ca6f55a 1-15,24-44,46-72,77-131
+  s_ce0267a9a605f1::t_27d94619208385 45
+crates/hosts-core/Cargo.toml
+  s_ce0267a9a605f1::t_8db301b12215f4 1-9
+crates/hosts-core/src/model.rs
+  s_ce0267a9a605f1::t_d8b4006ca6f55a 1-73
+crates/hosts-core/src/merge.rs
+  s_ce0267a9a605f1::t_d8b4006ca6f55a 1-2,4-151
+  s_ce0267a9a605f1::t_a672a3003cf86d 3
+crates/hosts-core/src/lib.rs
+  s_ce0267a9a605f1::t_d8b4006ca6f55a 1-18
+crates/hosts-core/tests/merge.rs
+  s_ce0267a9a605f1::t_8db301b12215f4 1-17,19-31,33-106,108-122
+  s_ce0267a9a605f1::t_f20fba833220c2 18,32
+  s_ce0267a9a605f1::t_a672a3003cf86d 107
+crates/hosts-core/src/error.rs
+  s_ce0267a9a605f1::t_d8b4006ca6f55a 1-44
+.gitignore
+  s_ce0267a9a605f1::t_8db301b12215f4 1-4
+crates/hosts-core/Cargo.lock
+  s_ce0267a9a605f1::t_5a7aa0f2feadec 1-159
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "ec09a3add88478f0dc9b1119430ae431a58bfa11",
+  "prompts": {},
+  "sessions": {
+    "s_ce0267a9a605f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fb5-d87d-7a61-805d-e174bc587559",
+        "model": "gpt-5.6-sol"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
