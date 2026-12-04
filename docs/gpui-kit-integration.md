@@ -24,6 +24,7 @@ gpui-kit = { git = "https://github.com/longbridge/gpui-kit", rev = "0cd3867e6f44
 
 - `examples/hello_world/src/main.rs`、`crates/kit/src/lib.rs`：`application().with_assets(gpui_kit::assets::Assets).run(...)`；先 `gpui_kit::init(cx)`，再 `open_window(WindowOptions::default(), cx, ...)`，后者挂载 Base Root。
 - `examples/input/src/main.rs`：通过 `cx.new` 创建 `InputState`，保留 `cx.subscribe_in` 订阅，在 `InputEvent::Change` 更新草稿并 `cx.notify()`；呈现 `Input::new(&state)`。
+- `examples/editor/src/main.rs`、`crates/component/src/input/editor.rs`：hosts 多行文本使用 `EditorState::new(window,cx).line_number(true).soft_wrap(false).default_value(text)` 和 `Editor::new(&state).readonly(readonly)`；`set_value(value,window,cx)` 不发 Change 事件并重置撤销历史，因此只在切换文档或明确重载时调用。
 - `crates/kit/tests/rendering.rs`：`Button::new(...).label(...).on_click(...)`；列表使用 `ListDelegate` / `ListState` / `ListItem`。
 - `crates/story/src/stories/progress_story.rs`、`crates/kit/tests/native_shutdown.rs`：持有 `Task<()>`，后台执行阻塞工作，完成后通过实体 update 回到 UI。关闭拦截的具体接线仍需按源码核实。
 - `crates/component/src/theme/mod.rs`：默认 Light；修改主题使用 `Theme::update`。`crates/assets/README.md`：默认 Assets 嵌入 101 个图标，不注册会导致组件图标空白。
@@ -31,6 +32,12 @@ gpui-kit = { git = "https://github.com/longbridge/gpui-kit", rev = "0cd3867e6f44
 - `script/install-linux.sh`：Ubuntu 24.04，依赖 fontconfig、Wayland/X11、OpenSSL、zstd、ALSA、Vulkan；渲染测试使用 macOS Metal 或 Linux WGPU，Linux CI 安装 Mesa Vulkan 驱动。
 - `test-support` 特性提供 GPUI 测试支持；无显示测试不能替代真实窗口和提权验证。
 - 上游打包工作流只覆盖 gpui-shell，没有消费应用的安装器生成接口；本项目需单独实现安装包及保护 helper 的安装边界。
+
+## 尚未解除的验证阻塞
+
+对本地 checkout 执行隔离的 `cargo metadata --offline`（使用可写临时 CARGO_HOME 和 target 目录）时，首个缺失包为 crates.io 的 **gpui-pre**。因此依赖图尚不能完整解析，不能生成可信应用 lockfile，也不能声称 GUI 已编译或 Rust 1.100.1 兼容性已通过。
+
+Kit 源码可核实 `observe_window_activation`、快捷键 actions/KeyBinding 和行拖放；但只有关闭后的 `on_window_closed` 以及 Linux 自绘标题栏关闭回调。跨平台原生关闭前拦截尚需 GPUI-pre 源码核实。未保存草稿的 OS 关闭确认仍是待完成验收项，不能以应用内退出按钮替代后宣称完整支持。
 
 ## 接入前必须核实的内容
 

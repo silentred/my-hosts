@@ -185,6 +185,8 @@ return fresh Snapshot
 
 ## Task 4: Restricted helper and on-demand platform authorization
 
+**Status:** Source implementation and independent security/spec review approved through `4840d09`; helper 18 and platform 6 tests pass on Darwin. Native Windows/Linux compilation, protected installation, bundle validation and authorized smoke checks remain Task 7 release gates.
+
 Implementation refinement: place `SystemHosts` and authorization adapters in the standalone `crates/hosts-platform` package so their tests do not require unavailable GUI dependencies. Export `SystemHosts::new(helper_path: PathBuf) -> Result<Self, AppError>` and implement `HostsAccess`; resolve the target internally. Task 6 supplies this concrete adapter to Task 5's generic worker. The helper crate may expose its typed request protocol through `src/lib.rs` for reuse. All packages use Rust 1.100.1 or newer.
 
 **Files:** Create `crates/hosts-helper/{Cargo.toml,src/main.rs,src/protocol.rs,src/replace.rs,tests/protocol.rs,tests/replace.rs}`, `crates/hosts-platform`, `crates/xtask/{Cargo.toml,src/main.rs}`, `docs/platform-validation.md`.
