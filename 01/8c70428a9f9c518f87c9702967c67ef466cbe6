@@ -1,0 +1,19 @@
+docs/superpowers/plans/2026-12-04-hosts-manager.md
+  s_ce0267a9a605f1::t_c4d2f4e87a210a 1-296
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "018c70428a9f9c518f87c9702967c67ef466cbe6",
+  "prompts": {},
+  "sessions": {
+    "s_ce0267a9a605f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fb5-d87d-7a61-805d-e174bc587559",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
