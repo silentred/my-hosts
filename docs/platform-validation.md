@@ -44,7 +44,9 @@ Cancelling or denying authorization is not success. A conflicting digest, uncert
 
 ## Evidence matrix
 
-Status is intentionally conservative as of 2026-12-04. The source-approved desktop pure tests (18 at `a07ccf5`) are not counted as GUI compilation. The self-hosted workflow describes required checks but has not supplied runner results.
+Status is intentionally conservative as of 2026-12-04. Whole-branch static review and its scoped fix review passed through `d8497e1`; this is not release approval. Fresh Darwin arm64 checks passed 60 core, 19 helper, 7 platform and 27 UI-state tests, plus 13 unchanged xtask tests, with formatting and strict Clippy. Desktop has 18 committed pure test cases; isolated checks do not count as GUI compilation. The self-hosted workflow describes required checks but has not supplied runner results.
+
+The latest native release helper was built after the ACL fix using `cargo run --offline --locked --manifest-path crates/xtask/Cargo.toml -- helper --target aarch64-apple-darwin --release` with the prepared cache. `file` identified a Mach-O arm64 executable; its mode is `0755` and link count is one. This verified build/publication only, without executing, installing or authorizing the helper. See [development.md](development.md) for portable dependency setup and commands.
 
 | OS/arch | Rust version | Core/helper/platform/UI-state tests | GUI compile | Bundle | Launch | Authorize | Write/readback | Cancel/recovery |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -53,7 +55,7 @@ Status is intentionally conservative as of 2026-12-04. The source-approved deskt
 | Ubuntu 24.04 x86_64 (`x86_64-unknown-linux-gnu`) | 1.100.1 + stable required | Not run natively; CI gate defined | Blocked: desktop lockfile/GPUI dependency unavailable | Not run; native dependency metadata and `dpkg-deb` required | Not run | Not run | Not run | Not run |
 | Ubuntu 24.04 arm64 (`aarch64-unknown-linux-gnu`) | 1.100.1 + stable required | Not run natively; CI gate defined | Blocked: desktop lockfile/GPUI dependency unavailable; upstream matrix has no arm64 evidence | Not run; native dependency metadata and `dpkg-deb` required | Not run | Not run | Not run | Not run |
 | macOS x86_64 (`x86_64-apple-darwin`) | 1.100.1 + stable required | Not run natively; CI gate defined | Blocked: desktop lockfile/GPUI dependency unavailable | Not run; native unsigned `pkgbuild`/`pkgutil` gate defined | Not run | Not run | Not run | Not run |
-| macOS arm64 (`aarch64-apple-darwin`) | rustc 1.100.1 observed; stable required in CI | Independent packages passed fresh locked temporary-file tests; commands recorded in the Task 7 report | Blocked before compile: no desktop lockfile and missing `gpui-pre` | Staging logic fixture-tested; real GUI payload absent, so no package built | Not run | Not run | Not run | Temporary-file service/helper recovery tests passed; native permission-cancel flow not run |
+| macOS arm64 (`aarch64-apple-darwin`) | rustc 1.100.1 observed; stable required in CI | 60 core / 19 helper / 7 platform / 27 UI-state tests passed, including real temporary macOS ACL fixtures; release helper built | Blocked before compile: no desktop lockfile and missing `gpui-pre` | Staging logic fixture-tested; real GUI payload absent, so no package built | Not run | Not run | Not run | Temporary-file service/helper recovery tests passed; native permission-cancel flow not run |
 
 Before release, every row must record actual compiler output, locked independent and GUI checks, package inspection, GUI launch, protected helper ownership/ACL/signing, authorization allow/deny/cancel, successful temporary or controlled hosts write/readback, external conflict, backup rotation, and interrupted recovery. Real hosts smoke tests require a separately approved disposable environment; they are not part of routine CI.
 

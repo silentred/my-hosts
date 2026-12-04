@@ -294,13 +294,13 @@ cargo metadata --manifest-path .cache/gpui-kit/Cargo.toml --no-deps --format-ver
 
 ## Task 7: Rust-only six-target verification and native packaging
 
-**Status:** CI, build/staging tooling and docs implemented; independent source review approved through `6f368c6`. The independent packages passed 106 tests and xtask passed 13, with formatting and strict Clippy. Both CI matrices define six targets × two toolchains. Actual Darwin arm64 release helper build passed; GUI build remains blocked before compilation, so native product packaging and six-target runtime delivery are not complete. Whole-branch source review is in progress.
+**Status:** CI, build/staging tooling and docs implemented; independent source review approved through `6f368c6`, followed by whole-branch static review and scoped fixes through `d8497e1`. The independent packages now pass 113 tests and xtask passes 13, with formatting and strict Clippy. Both CI matrices define six targets × two toolchains. Actual Darwin arm64 release helper build passed after the ACL fixes; GUI build remains blocked before compilation, so native product packaging and six-target runtime delivery are not complete.
 
 **Files:** `.github/workflows/verify.yml`, `crates/xtask/src/main.rs`, `README.md`, `docs/development.md`, `docs/platform-validation.md`, native package manifests/resources after upstream gate.
 
 **Interfaces:** Build core/helper/platform/UI state independently; native GUI is a separate explicit gate. Produced artifact layout places the desktop executable, fixed helper and required assets together. Do not report a helper-only archive as the GUI product.
 
-- [ ] Define native verification for these six target triples:
+- [x] Define native verification for these six target triples:
 
 ```text
 x86_64-pc-windows-msvc
@@ -313,7 +313,7 @@ aarch64-apple-darwin
 
 - [ ] Test Rust 1.100.1 baseline and newer stable. Use verified hosted runner labels or explicitly documented self-hosted OS/architecture labels. Record native versus cross-compilation; neither proves runtime authorization behavior.
 - [ ] Core/helper/platform/hosts-ui checks run using locked Cargo dependencies, package tests, fmt and Clippy. Once Task 6 is implemented, desktop compile and bundle checks are mandatory rather than silently skipped. Missing GUI source/dependency support keeps the desktop delivery status blocked.
-- [ ] Use the std-only Rust xtask for helper builds and target checks, with target allowlist and native executable suffix. Example:
+- [x] Use the std-only Rust xtask for helper builds and target checks, with target allowlist and native executable suffix. Example:
 
 ```sh
 cargo run --manifest-path crates/xtask/Cargo.toml -- helper --target aarch64-apple-darwin --release
@@ -324,12 +324,12 @@ cargo test --manifest-path crates/hosts-ui/Cargo.toml --locked
 ```
 
 - [ ] Populate native GUI prerequisite and packaging commands from verified gpui-kit docs, not the removed web framework. Linux baseline remains explicitly documented; window system/GPU/native library requirements must come from actual upstream source. macOS and Windows packages include the same-architecture helper.
-- [ ] Document user workflows, Local import/backup, priority, saved versus applied state, recovery, external changes, permission prompts and DNS-cache limitations. Development instructions use Rust/Cargo; no JavaScript runtime is needed for the selected architecture.
-- [ ] Evidence table columns: OS/arch, Rust version, core/helper/platform/UI-state tests, GUI compile, bundle, launch, authorize, write/readback, cancel/recovery. Record not-run/blocked with actual reason; no release, signing, push or real hosts modification is implied.
-- [ ] Complete independent whole-branch review and focused fix/recheck. Final delivery names implemented and verified artifacts separately from GPUI/upstream/OS gaps.
+- [x] Document user workflows, Local import/backup, priority, saved versus applied state, recovery, external changes, permission prompts and DNS-cache limitations. Development instructions use Rust/Cargo; no JavaScript runtime is needed for the selected architecture.
+- [x] Evidence table columns: OS/arch, Rust version, core/helper/platform/UI-state tests, GUI compile, bundle, launch, authorize, write/readback, cancel/recovery. Record not-run/blocked with actual reason; no release, signing, push or real hosts modification is implied.
+- [x] Complete independent whole-branch review and focused fix/recheck. Final delivery names implemented and verified artifacts separately from GPUI/upstream/OS gaps.
 
 ## Coverage and execution status
 
-Tasks 1–3 are implemented and independently reviewed (56 core tests). Task 4 continues without a GUI dependency. Task 5 supplies native interaction semantics testable offline; Task 6 is the actual gpui-kit GUI integration and cannot be replaced by that model. Task 7 covers all six target goals and records separate build/run evidence.
+Tasks 1–5 are implemented and independently reviewed. Task 6 native desktop source and Task 7 CI/staging/docs have also passed static review, including the final macOS ACL and confirmation fixes. Fresh independent tests total 113 (core 60, helper 19, platform 7, UI state 27), with 13 xtask tests. GUI dependency resolution/lockfile/typecheck, portable native pre-close confirmation, six-target native validation and product installation remain incomplete. The provided HTTP proxy was retried for GitHub/crates.io; three direct connections to `127.0.0.1:7897` still returned sandbox `EPERM`. Work can resume at those concrete external gates without redoing the reviewed core or source implementation.
 
 User explicitly authorized the framework correction and continued development. Update documents and implementation without another architecture approval round. Stop only when verified complete or no meaningful safe work remains under an explicit external blocker. Preserve successful work; do not fabricate upstream compatibility or working GUI artifacts.
