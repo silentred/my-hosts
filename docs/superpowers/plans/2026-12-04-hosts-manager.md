@@ -185,7 +185,7 @@ return fresh Snapshot
 
 ## Task 4: Restricted helper and on-demand platform authorization
 
-Implementation refinement: place `SystemHosts` and authorization adapters in the standalone `crates/hosts-platform` package so their tests do not require unavailable GUI dependencies. Export `SystemHosts::new(helper_path: PathBuf) -> Result<Self, AppError>` and implement `HostsAccess`; resolve the target internally. Task 5 imports this package. The helper crate may expose its typed request protocol through `src/lib.rs` for reuse. All packages use Rust 1.100.1 or newer.
+Implementation refinement: place `SystemHosts` and authorization adapters in the standalone `crates/hosts-platform` package so their tests do not require unavailable GUI dependencies. Export `SystemHosts::new(helper_path: PathBuf) -> Result<Self, AppError>` and implement `HostsAccess`; resolve the target internally. Task 6 supplies this concrete adapter to Task 5's generic worker. The helper crate may expose its typed request protocol through `src/lib.rs` for reuse. All packages use Rust 1.100.1 or newer.
 
 **Files:** Create `crates/hosts-helper/{Cargo.toml,src/main.rs,src/protocol.rs,src/replace.rs,tests/protocol.rs,tests/replace.rs}`, `crates/hosts-platform`, `crates/xtask/{Cargo.toml,src/main.rs}`, `docs/platform-validation.md`.
 
@@ -207,6 +207,7 @@ end run
 
 - [ ] Implement Windows ShellExecuteExW with `runas`, `SEE_MASK_NOCLOSEPROCESS`, fixed helper executable, correctly quoted `apply-hosts --request` arguments, wait and exit-code capture, close process handles. Use GetSystemDirectoryW for the hosts path and report cancellation distinctly. Read official SDK/package definitions before implementing unfamiliar bindings; if absent, record blocker rather than fabricate API signatures.
 - [ ] Build helper for the selected target using the std-only Rust xtask and place it at `dist/bin/<target>/hosts-helper[.exe]`, ready to ship alongside the native desktop executable. Test argv quoting for spaces, apostrophes and Unicode without elevation; test replacement against temp paths only. Verify helper packaging from a built bundle. Record native OS authorization/write smoke checks as not run unless actually performed with authorization.
+- [ ] Treat `dist/` as packaging input only. Production install puts the helper at an ordinary-user-non-writable protected location; verify ownership/ACL, safe ancestors and executable identity at authorization time. No persistent service is installed and automated validation never performs a privileged installation. Retain/rotate protected last-preimage backups without permanently blocking subsequent valid operations; preserve typed helper errors, and support Windows alternate-administrator authorization with owner-only writes and administrator-readable request transport.
 - [ ] Commit `feat: add restricted hosts helper and platform elevation`; require independent security/spec/quality review before wiring real apply into GUI.
 
 ## Task 5: Rust UI state and serial background service boundary
@@ -224,12 +225,13 @@ session.edit("127.0.0.2 example.test\n".into()).unwrap();
 let command = session.begin_save().unwrap();
 assert_eq!(command.expected_revision, 0);
 assert!(session.is_busy());
-session.complete(Err(AppError::new("authorization_cancelled", "cancelled")), None);
+let request_id = session.active_request_id().unwrap();
+session.complete(request_id, Err(AppError::new("authorization_cancelled", "cancelled")), None);
 assert_eq!(session.draft("local"), Some("127.0.0.2 example.test\n"));
 assert_eq!(session.snapshot().config.revision, 0);
 ```
 
-- [ ] Run `cargo test --manifest-path crates/hosts-ui/Cargo.toml --offline` and capture missing API RED. Implement `Session::new(Snapshot)`, `select(Selection) -> Result<(), AppError>`, `edit(String)`, `begin_save() -> Result<CommandEnvelope, AppError>`, `complete(Result<Snapshot, AppError>, Option<Snapshot>)`, `draft(&str) -> Option<&str>`, `snapshot() -> &Snapshot`, and `is_busy() -> bool`. Editing Current must return a read-only error. Dirty selection changes require an explicit save/discard/cancel path; no optimistic committed configuration.
+- [ ] Run `cargo test --manifest-path crates/hosts-ui/Cargo.toml --offline` and capture missing API RED. Implement `Session::new(Snapshot)`, `select(Selection) -> Result<(), AppError>`, `edit(String)`, `begin_save() -> Result<CommandEnvelope, AppError>`, `active_request_id() -> Option<u64>`, `complete(u64, Result<Snapshot, AppError>, Option<Snapshot>)`, `draft(&str) -> Option<&str>`, `snapshot() -> &Snapshot`, and `is_busy() -> bool`. Completion rejects mismatched request IDs without mutating state. Editing Current must return a read-only error. Dirty selection changes require an explicit save/discard/cancel path; no optimistic committed configuration.
 
 - [ ] Add command preparation and confirmation APIs for create/rename/toggle/delete/reorder/reapply/import. Deletion and empty-output confirmations are explicit; empty confirmation retries preserve exact intent and refresh the revision rather than approve unrelated actions. Preserve error diagnostics and invalid-import raw draft. Refresh failure retains last Current but marks it stale; failed apply uses any freshly observed snapshot to reflect actual disk while keeping unsaved text.
 
