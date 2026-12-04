@@ -8,7 +8,7 @@
 
 使用用户指定的 [gpui-kit](https://github.com/longbridge/gpui-kit) 构建 Rust 原生 hosts 管理 GUI。界面与业务核心通过 Rust 类型和后台任务交互，不再采用 WebView、React、TypeScript 或前后端命令桥接架构。交付目标仍为 Windows、Linux、macOS（darwin），各自支持 amd64（x86_64）与 arm64（aarch64），共六个组合。
 
-当前环境无法访问该上游仓库，也未找到本地源码缓存。因此，仓库是否重定向、准确 crate 名称、版本、组件 API、图形后端、平台支持与打包能力尚未核实。六个组合是项目必须满足的目标，不是对 gpui-kit 现有支持的已验证声明。不得擅自改用名称相近的其他组件库；接入时先核实上游源码并固定经过验证的版本或提交。
+已从用户提供的本地 checkout 核实上游仓库身份、gpui-kit 0.12.0、固定提交 `0cd3867e6f44e39b164b1eeb802a1fc970689b75` 和基础组件 API；接入证据见 [gpui-kit 接入状态](../../gpui-kit-integration.md)。离线依赖缺少 gpui-pre，实际 GUI 编译、Rust 1.100.1 兼容性和原生关闭拦截仍待验证。六个组合是项目必须满足的目标，不是对 gpui-kit 现有支持的已验证声明；其中 Linux/Windows arm64 尚无该提交的上游 CI 矩阵证据。不得擅自改用名称相近的其他组件库。
 
 Rust 最低编译版本为 **1.100.1**，支持使用该版本或更高版本编译。所有项目 Rust 包声明相同的 `rust-version` 下限；CI 验证最低版本及较新的 stable 工具链，不通过精确版本锁定排除新版编译器。
 
