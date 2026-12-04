@@ -1,0 +1,35 @@
+crates/hosts-helper/src/windows_security.rs
+  s_ce0267a9a605f1::t_5805b171b8a45b 386
+  s_ce0267a9a605f1::t_ee30e62296e42a 147-155,181-188,369-370,374,494,516
+  s_ce0267a9a605f1::t_1e8af4175a38a8 20-23,305-316,495-496,510-511,513,515,517,519-524,526,541-544
+  s_ce0267a9a605f1::t_d9a45e88efe815 641-642,662-664,754
+  s_ce0267a9a605f1::t_56bc7f7841518d 707
+  s_ce0267a9a605f1::t_ec2a8a0bd7e5e2 621-622,626-640,643-661,706
+  s_ce0267a9a605f1::t_b72c47fe5e3ed5 44-47,684-705,708-713,727-752
+  s_ce0267a9a605f1::t_61da8fb744abe0 623-625
+  s_ce0267a9a605f1::t_04319bfd478bbb 714-726,753
+crates/hosts-helper/tests/protocol.rs
+  s_ce0267a9a605f1::t_839e30f9f93378 7-9,146-153,158-191
+  s_ce0267a9a605f1::t_61da8fb744abe0 154-157
+crates/hosts-helper/src/protocol.rs
+  s_ce0267a9a605f1::t_f8cdcfea9bc93b 30-107
+docs/platform-validation.md
+  s_ce0267a9a605f1::t_03b5b6f78ddd92 31
+  s_ce0267a9a605f1::t_25236c5643c545 45-46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "676699f838fea6cf3f8b48b91dbfc4386505571f",
+  "prompts": {},
+  "sessions": {
+    "s_ce0267a9a605f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fb5-d87d-7a61-805d-e174bc587559",
+        "model": "gpt-5.6-sol"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
