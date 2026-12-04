@@ -201,6 +201,40 @@ fn pending_round_trips_and_clears() {
 }
 
 #[test]
+fn load_pending_rejects_malformed_data_without_rewriting_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let path = temp.path().join("pending.json");
+    let malformed = b"{not pending json";
+    fs::write(&path, malformed).unwrap();
+
+    let error = store.load_pending().unwrap_err();
+
+    assert_eq!(error.code, "invalid_pending");
+    assert_eq!(fs::read(path).unwrap(), malformed);
+}
+
+#[test]
+fn load_pending_rejects_unsupported_nested_config_without_rewriting_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let path = temp.path().join("pending.json");
+    let unsupported = br#"{
+  "before": {"version": 2, "revision": 0, "sets": [], "appliedDigest": ""},
+  "candidate": {"version": 1, "revision": 1, "sets": [], "appliedDigest": ""},
+  "beforeDigest": "before",
+  "targetDigest": "target",
+  "targetContent": ""
+}"#;
+    fs::write(&path, unsupported).unwrap();
+
+    let error = store.load_pending().unwrap_err();
+
+    assert_eq!(error.code, "unsupported_config_version");
+    assert_eq!(fs::read(path).unwrap(), unsupported);
+}
+
+#[test]
 fn open_creates_an_empty_private_directory_that_can_recover() {
     let temp = tempfile::tempdir().unwrap();
     let directory = temp.path().join("nested").join("store");

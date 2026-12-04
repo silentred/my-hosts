@@ -24,6 +24,7 @@ impl Store {
     pub fn open(dir: PathBuf) -> Result<Self, AppError> {
         create_private_dir(&dir)?;
         let lock = open_lock(&dir)?;
+        normalize_existing_store_files(&dir)?;
         Ok(Self { dir, _lock: lock })
     }
 
@@ -112,6 +113,7 @@ impl Store {
         let path = self.dir.join(ORIGINAL_HOSTS_FILE);
         match safe_file_kind(&path)? {
             FilePresence::Regular => {
+                normalize_private_path(&path, false)?;
                 return fs::read(&path)
                     .map_err(|error| io_error("store_read_failed", &path, error));
             }
@@ -132,11 +134,13 @@ impl Store {
             Ok(file) => {
                 file.sync_all()
                     .map_err(|error| io_error("store_sync_failed", &path, error))?;
+                normalize_private_path(&path, false)?;
                 sync_parent(&self.dir)?;
                 Ok(raw_hosts.to_vec())
             }
             Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => {
                 safe_file_kind(&path)?;
+                normalize_private_path(&path, false)?;
                 fs::read(&path).map_err(|error| io_error("store_read_failed", &path, error))
             }
             Err(error) => Err(io_error("store_write_failed", &path, error.error)),
@@ -166,6 +170,7 @@ impl Store {
             .map_err(|error| io_error("store_write_failed", &path, error.error))?;
         file.sync_all()
             .map_err(|error| io_error("store_sync_failed", &path, error))?;
+        normalize_private_path(&path, false)?;
         sync_parent(&self.dir)
     }
 
@@ -173,9 +178,12 @@ impl Store {
         let path = self.dir.join(name);
         match safe_file_kind(&path)? {
             FilePresence::Missing => Ok(None),
-            FilePresence::Regular => fs::read(&path)
-                .map(Some)
-                .map_err(|error| io_error("store_read_failed", &path, error)),
+            FilePresence::Regular => {
+                normalize_private_path(&path, false)?;
+                fs::read(&path)
+                    .map(Some)
+                    .map_err(|error| io_error("store_read_failed", &path, error))
+            }
         }
     }
 }
@@ -187,7 +195,9 @@ enum FilePresence {
 
 fn safe_file_kind(path: &Path) -> Result<FilePresence, AppError> {
     match fs::symlink_metadata(path) {
-        Ok(metadata) if metadata.file_type().is_file() => Ok(FilePresence::Regular),
+        Ok(metadata) if metadata.file_type().is_file() && !is_reparse_point(&metadata) => {
+            Ok(FilePresence::Regular)
+        }
         Ok(_) => Err(AppError::new(
             "unsafe_store_path",
             format!("store data path is not a regular file: {}", path.display()),
@@ -230,19 +240,16 @@ fn create_private_dir(path: &Path) -> Result<(), AppError> {
     fs::create_dir_all(path).map_err(|error| io_error("store_open_failed", path, error))?;
     let metadata =
         fs::symlink_metadata(path).map_err(|error| io_error("store_open_failed", path, error))?;
-    if !metadata.file_type().is_dir() || metadata.file_type().is_symlink() {
+    if !metadata.file_type().is_dir()
+        || metadata.file_type().is_symlink()
+        || is_reparse_point(&metadata)
+    {
         return Err(AppError::new(
             "unsafe_store_path",
             format!("store path is not a real directory: {}", path.display()),
         ));
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-            .map_err(|error| io_error("store_open_failed", path, error))?;
-    }
-    Ok(())
+    normalize_private_path(path, true)
 }
 
 fn open_lock(dir: &Path) -> Result<fs::File, AppError> {
@@ -280,6 +287,8 @@ fn open_lock(dir: &Path) -> Result<fs::File, AppError> {
             .map_err(|error| io_error("store_lock_failed", &path, error))?;
     }
 
+    normalize_private_path(&path, false)?;
+
     file.try_lock().map_err(|error| match error {
         fs::TryLockError::WouldBlock => AppError::new(
             "store_in_use",
@@ -290,6 +299,67 @@ fn open_lock(dir: &Path) -> Result<fs::File, AppError> {
     Ok(file)
 }
 
+fn normalize_existing_store_files(dir: &Path) -> Result<(), AppError> {
+    for name in [CONFIG_FILE, PENDING_FILE, ORIGINAL_HOSTS_FILE] {
+        let path = dir.join(name);
+        if let FilePresence::Regular = safe_file_kind(&path)? {
+            normalize_private_path(&path, false)?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn normalize_private_path(path: &Path, directory: bool) -> Result<(), AppError> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let mode = if directory { 0o700 } else { 0o600 };
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+        .map_err(|error| io_error("store_privacy_failed", path, error))
+}
+
+#[cfg(windows)]
+fn normalize_private_path(path: &Path, directory: bool) -> Result<(), AppError> {
+    windows_security::set_current_user_only(path, directory)
+        .map_err(|error| io_error("store_privacy_failed", path, error))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn normalize_private_path(path: &Path, _directory: bool) -> Result<(), AppError> {
+    Err(AppError::new(
+        "store_privacy_unsupported",
+        format!(
+            "private store permissions are unsupported on this platform: {}",
+            path.display()
+        ),
+    ))
+}
+
+#[cfg(windows)]
+fn is_reparse_point(metadata: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt;
+
+    const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+    metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+#[cfg(not(windows))]
+fn is_reparse_point(_metadata: &fs::Metadata) -> bool {
+    false
+}
+
+#[cfg(all(test, windows))]
+fn validate_windows_private_path(path: &Path, directory: bool) -> io::Result<()> {
+    windows_security::validate_current_user_only(path, directory)
+}
+
+#[cfg(all(test, windows))]
+fn set_windows_null_dacl(path: &Path) -> io::Result<()> {
+    windows_security::set_null_dacl(path)
+}
+
+#[cfg(windows)]
+mod windows_security;
 #[cfg(unix)]
 fn sync_parent(path: &Path) -> Result<(), AppError> {
     fs::File::open(path)
@@ -304,4 +374,39 @@ fn sync_parent(_path: &Path) -> Result<(), AppError> {
 
 fn io_error(code: &str, path: &Path, error: io::Error) -> AppError {
     AppError::new(code, format!("{}: {error}", path.display()))
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+
+    #[test]
+    fn open_normalizes_directory_and_existing_fixed_files_to_current_user_only() {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path().join("store");
+        let store = Store::open(dir.clone()).unwrap();
+        let config = store.initialize(b"127.0.0.1 localhost\r\n").unwrap();
+        store
+            .save_pending(&Pending {
+                before: config.clone(),
+                candidate: config,
+                before_digest: digest(b"before"),
+                target_digest: digest(b"target"),
+                target_content: "127.0.0.1 localhost\r\n".to_owned(),
+            })
+            .unwrap();
+        drop(store);
+
+        set_windows_null_dacl(&dir).unwrap();
+        for name in [LOCK_FILE, CONFIG_FILE, PENDING_FILE, ORIGINAL_HOSTS_FILE] {
+            set_windows_null_dacl(&dir.join(name)).unwrap();
+        }
+
+        let _store = Store::open(dir.clone()).unwrap();
+
+        validate_windows_private_path(&dir, true).unwrap();
+        for name in [LOCK_FILE, CONFIG_FILE, PENDING_FILE, ORIGINAL_HOSTS_FILE] {
+            validate_windows_private_path(&dir.join(name), false).unwrap();
+        }
+    }
 }
