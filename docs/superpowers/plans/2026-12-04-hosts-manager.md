@@ -269,7 +269,7 @@ pub struct Response {
 
 ## Task 6: Verified gpui-kit application integration
 
-**Status:** Desktop source implemented at `2c2a332` and under independent review. Eleven isolated path/reorder/document tests and syntax formatting passed. GUI dependency resolution/typecheck/lockfile and native OS pre-close confirmation remain blocked; this task is not complete.
+**Status:** Desktop static source review approved through `a07ccf5`. Eighteen isolated path/reorder/document/state checks and syntax formatting passed. GUI dependency resolution/typecheck/lockfile and native OS pre-close confirmation remain blocked; this task is not complete.
 
 **Current gate:** Source evidence available from the user-provided checkout; proceed after Task 5 review. Use the fixed revision and API references in `docs/gpui-kit-integration.md`. Resolve dependencies offline first; compilation/lockfile generation remains a distinct gate if transitive dependencies are missing. Never invent GPUI APIs or lockfile checksums.
 
@@ -293,6 +293,8 @@ cargo metadata --manifest-path .cache/gpui-kit/Cargo.toml --no-deps --format-ver
 - [ ] Run native compile, upstream-supported GUI tests and real window smoke checks. Report missing display/GPU/OS environment honestly. Commit only after source review; no simulated browser frontend as a substitute.
 
 ## Task 7: Rust-only six-target verification and native packaging
+
+**Status:** CI, build/staging tooling and docs implemented; independent source review approved through `6f368c6`. The independent packages passed 106 tests and xtask passed 13, with formatting and strict Clippy. Both CI matrices define six targets × two toolchains. Actual Darwin arm64 release helper build passed; GUI build remains blocked before compilation, so native product packaging and six-target runtime delivery are not complete. Whole-branch source review is in progress.
 
 **Files:** `.github/workflows/verify.yml`, `crates/xtask/src/main.rs`, `README.md`, `docs/development.md`, `docs/platform-validation.md`, native package manifests/resources after upstream gate.
 
