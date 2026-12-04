@@ -209,6 +209,38 @@ fn parse_stage_args(arguments: &[String]) -> Result<Task, String> {
 }
 
 fn build_helper(repository: &Path, target: &Target, release: bool) -> Result<(), String> {
+    build_helper_with(repository, target, release, |cargo| {
+        let status = cargo
+            .status()
+            .map_err(|error| format!("cannot launch cargo: {error}"))?;
+        if !status.success() {
+            return Err(format!("helper build failed with {status}"));
+        }
+        Ok(())
+    })
+}
+
+fn build_helper_with<F>(
+    repository: &Path,
+    target: &Target,
+    release: bool,
+    launch: F,
+) -> Result<(), String>
+where
+    F: FnOnce(&mut Command) -> Result<(), String>,
+{
+    let executable = target.executable("hosts-helper");
+    let destination = repository
+        .join("dist/bin")
+        .join(target.triple())
+        .join(executable);
+    if path_entry_exists(&destination)? {
+        return Err(format!(
+            "helper destination {} already exists",
+            destination.display()
+        ));
+    }
+
     let manifest = repository.join("crates/hosts-helper/Cargo.toml");
     let mut cargo = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     cargo
@@ -222,21 +254,11 @@ fn build_helper(repository: &Path, target: &Target, release: bool) -> Result<(),
     if release {
         cargo.arg("--release");
     }
-    let status = cargo
-        .status()
-        .map_err(|error| format!("cannot launch cargo: {error}"))?;
-    if !status.success() {
-        return Err(format!("helper build failed with {status}"));
-    }
+    launch(&mut cargo)?;
 
     let target_directory = env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
     let source = helper_artifact_path(repository, target, release, target_directory.as_deref());
     validate_artifact(&source, "helper", target)?;
-    let executable = target.executable("hosts-helper");
-    let destination = repository
-        .join("dist/bin")
-        .join(target.triple())
-        .join(executable);
     copy_artifact(&source, &destination)?;
     println!("{}", destination.display());
     Ok(())
@@ -488,12 +510,6 @@ fn publish_artifact_with<F>(source: &Path, destination: &Path, finalize: F) -> R
 where
     F: FnOnce(&Path) -> Result<(), String>,
 {
-    if path_entry_exists(destination)? {
-        return Err(format!(
-            "helper destination {} already exists",
-            destination.display()
-        ));
-    }
     let parent = destination
         .parent()
         .ok_or_else(|| "helper destination has no parent".to_owned())?;
@@ -505,14 +521,43 @@ where
         std::process::id(),
         NEXT_PUBLISH.fetch_add(1, Ordering::Relaxed)
     ));
+    publish_artifact_to_temporary(source, destination, &temporary, finalize)
+}
+
+fn publish_artifact_to_temporary<F>(
+    source: &Path,
+    destination: &Path,
+    temporary: &Path,
+    finalize: F,
+) -> Result<(), String>
+where
+    F: FnOnce(&Path) -> Result<(), String>,
+{
+    if path_entry_exists(destination)? {
+        return Err(format!(
+            "helper destination {} already exists",
+            destination.display()
+        ));
+    }
+    let parent = destination
+        .parent()
+        .ok_or_else(|| "helper destination has no parent".to_owned())?;
+    if temporary.parent() != Some(parent) {
+        return Err("helper temporary file must be a destination sibling".to_owned());
+    }
+    fs::create_dir_all(parent)
+        .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+
+    let mut owns_temporary = false;
     let copied = (|| {
-        let mut input = fs::File::open(source)
-            .map_err(|error| format!("cannot open helper {}: {error}", source.display()))?;
         let mut output = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&temporary)
+            .open(temporary)
             .map_err(|error| format!("cannot create {}: {error}", temporary.display()))?;
+        owns_temporary = true;
+        let mut input = fs::File::open(source)
+            .map_err(|error| format!("cannot open helper {}: {error}", source.display()))?;
         io::copy(&mut input, &mut output).map_err(|error| {
             format!(
                 "cannot copy helper from {} to {}: {error}",
@@ -524,27 +569,29 @@ where
             .sync_all()
             .map_err(|error| format!("cannot flush {}: {error}", temporary.display()))?;
         drop(output);
-        finalize(&temporary)
+        finalize(temporary)
     })();
     if let Err(error) = copied {
-        let _ = fs::remove_file(&temporary);
+        if owns_temporary {
+            let _ = fs::remove_file(temporary);
+        }
         return Err(error);
     }
     if path_entry_exists(destination)? {
-        let _ = fs::remove_file(&temporary);
+        let _ = fs::remove_file(temporary);
         return Err(format!(
             "helper destination {} appeared during publish",
             destination.display()
         ));
     }
-    if let Err(error) = fs::hard_link(&temporary, destination) {
-        let _ = fs::remove_file(&temporary);
+    if let Err(error) = fs::hard_link(temporary, destination) {
+        let _ = fs::remove_file(temporary);
         return Err(format!(
             "cannot atomically publish helper to {}: {error}",
             destination.display()
         ));
     }
-    if let Err(error) = fs::remove_file(&temporary) {
+    if let Err(error) = fs::remove_file(temporary) {
         let _ = fs::remove_file(destination);
         return Err(format!(
             "cannot clean temporary helper {}: {error}",
@@ -623,6 +670,7 @@ fn usage() -> String {
 mod tests {
     use super::*;
     use std::{
+        cell::Cell,
         fs,
         path::{Path, PathBuf},
         sync::atomic::{AtomicU64, Ordering},
@@ -852,6 +900,46 @@ mod tests {
         assert_eq!(error, "injected post-copy failure");
         assert!(!destination.exists());
         assert_eq!(fs::read_dir(output).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn helper_build_rejects_preseeded_output_before_launching_cargo() {
+        let fixture = Fixture::new("build-preflight");
+        let target = Target::parse("aarch64-apple-darwin").unwrap();
+        let destination = fixture
+            .root
+            .join("dist/bin/aarch64-apple-darwin/hosts-helper");
+        fs::create_dir_all(destination.parent().unwrap()).unwrap();
+        fs::write(&destination, b"stale helper").unwrap();
+        let launched = Cell::new(false);
+
+        let error = build_helper_with(&fixture.root, &target, true, |_| {
+            launched.set(true);
+            Err("injected build failure".to_owned())
+        })
+        .unwrap_err();
+
+        assert!(error.contains("already exists"));
+        assert!(!launched.get());
+        assert_eq!(fs::read(destination).unwrap(), b"stale helper");
+    }
+
+    #[test]
+    fn helper_publish_preserves_colliding_temporary_file_it_did_not_create() {
+        let fixture = Fixture::new("publish-temp-collision");
+        let source = fixture.write("source-helper", b"helper payload");
+        let output = fixture.path("output");
+        fs::create_dir(&output).unwrap();
+        let destination = output.join("hosts-helper");
+        let temporary = output.join(".preexisting-temp");
+        fs::write(&temporary, b"not owned by publisher").unwrap();
+
+        let error = publish_artifact_to_temporary(&source, &destination, &temporary, |_| Ok(()))
+            .unwrap_err();
+
+        assert!(error.contains("cannot create"));
+        assert!(!destination.exists());
+        assert_eq!(fs::read(temporary).unwrap(), b"not owned by publisher");
     }
 
     fn stage_options(
