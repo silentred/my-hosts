@@ -6,7 +6,7 @@
 
 **Architecture:** A native Rust GUI built with the user-selected longbridge/gpui-kit presents snapshots from a framework-independent Rust UI model and application coordinator. A separate short-lived helper validates a bounded request and writes only the fixed system hosts file after OS authorization. Durable pending transactions reconcile system writes with local configuration after interruption.
 
-**Tech Stack:** Rust 1.100.1 or newer; user-selected https://github.com/longbridge/gpui-kit (exact package/revision/API still unverified); serde/serde_json, SHA-256; standard OS authorization and filesystem APIs; Cargo tests, Clippy, and native GUI tests after upstream integration.
+**Tech Stack:** Rust 1.100.1 or newer; gpui-kit 0.12.0 at revision `0cd3867e6f44e39b164b1eeb802a1fc970689b75` (GPUI-pre =0.3.15); serde/serde_json, SHA-256; standard OS authorization and filesystem APIs; Cargo tests, Clippy, and native GUI tests after upstream integration.
 
 **Spec:** `docs/superpowers/specs/2026-12-04-hosts-manager-design.md`
 
@@ -30,11 +30,11 @@
 
 Framework change is explicitly authorized by the user. Tasks 1–3 have source-review approval and 56 passing core tests through commit `236f777`. Task 4 is in progress and remains independent of GUI choice. Existing code contains no framework-specific GUI implementation to migrate.
 
-Host: Darwin arm64, rustc 1.100.1. Fresh GitHub web/raw/API attempts fail before HTTP response; no cached gpui-kit source was found. Exact repository redirects, package name, version, API, MSRV, renderer, platform support and packaging are unverified. Do not claim all six GUI targets are supported by upstream until evidence exists. Rust state/worker/helper work can proceed independently; concrete GPUI calls cannot be invented.
+Host: Darwin arm64, rustc 1.100.1. User supplied `/Users/jason/Desktop/projects/gpui-kit`; identity, package, pinned revision and basic APIs are verified in `docs/gpui-kit-integration.md`. Network/proxy sandbox restrictions remain; dependency availability and Rust 1.100.1 GUI compilation are still unverified. Upstream matrix evidence does not cover Linux/Windows arm64; retain all six goals without claiming unexecuted checks passed.
 
 Upstream references:
 
-- https://github.com/longbridge/gpui-kit — user-selected source, not successfully retrieved.
+- https://github.com/longbridge/gpui-kit — user-selected source verified from local checkout at the fixed revision above.
 - https://learn.microsoft.com/en-us/windows/win32/api/shellapi/nf-shellapi-shellexecuteexw
 - https://www.freedesktop.org/software/polkit/docs/latest/pkexec.1.html
 - https://developer.apple.com/library/archive/documentation/LanguagesUtilities/Conceptual/MacAutomationScriptingGuide/CallCommandLineUtilities.html
@@ -83,7 +83,7 @@ Coordinator boundary: `HostsAccess` provides `read() -> Result<Vec<u8>, AppError
 
 **Interfaces:** Produces the domain types, `parse`, `merge`, and `digest` contracts above. No file I/O or GUI-framework dependency. Dependency versions must be real available versions with a generated lockfile; do not invent lockfile checksums.
 
-- [ ] Write integration tests before the implementation. A representative exact assertion:
+- [x] Write integration tests before the implementation. A representative exact assertion:
 
 ```rust
 use hosts_core::{merge, RecordSet};
@@ -102,9 +102,9 @@ fn priority_splits_aliases_and_preserves_ipv6() {
 }
 ```
 
-- [ ] Run `cargo test --manifest-path crates/hosts-core/Cargo.toml --offline`; capture expected missing-export failure. If dependency cache is incomplete, run without offline once, record failure, and use a minimal standard-library parse/merge harness for independent logic rather than claim Cargo passed.
-- [ ] Implement parsing with `line.split_once('#')`, `split_whitespace()` and `str::parse::<IpAddr>()`. Accept UTF-8 BOM at the start, LF/CRLF, ASCII hostnames and single labels; reject URLs, ports, wildcard, NUL, empty aliases, labels over 63 bytes, and names over 253 bytes. Accept a trailing dot, canonicalize it for conflict comparison, and do not implement a second DNS resolver. Non-ASCII domains must be entered in ASCII/Punycode form for v1; report an actionable validation error instead of silently transforming.
-- [ ] Implement merge using a canonical `(lowercase_domain_without_terminal_dot, is_ipv6)` key. For each enabled Set in priority order, identify its last occurrence for each key, then select the first Set with that key. Render records in Set/source order, retaining only winning aliases. Keep comments and blank lines, omit fully shadowed records, and return winning/losing origins. Exact duplicate aliases on a record are emitted once.
+- [x] Run `cargo test --manifest-path crates/hosts-core/Cargo.toml --offline`; capture expected missing-export failure. If dependency cache is incomplete, run without offline once, record failure, and use a minimal standard-library parse/merge harness for independent logic rather than claim Cargo passed.
+- [x] Implement parsing with `line.split_once('#')`, `split_whitespace()` and `str::parse::<IpAddr>()`. Accept UTF-8 BOM at the start, LF/CRLF, ASCII hostnames and single labels; reject URLs, ports, wildcard, NUL, empty aliases, labels over 63 bytes, and names over 253 bytes. Accept a trailing dot, canonicalize it for conflict comparison, and do not implement a second DNS resolver. Non-ASCII domains must be entered in ASCII/Punycode form for v1; report an actionable validation error instead of silently transforming.
+- [x] Implement merge using a canonical `(lowercase_domain_without_terminal_dot, is_ipv6)` key. For each enabled Set in priority order, identify its last occurrence for each key, then select the first Set with that key. Render records in Set/source order, retaining only winning aliases. Keep comments and blank lines, omit fully shadowed records, and return winning/losing origins. Exact duplicate aliases on a record are emitted once.
 
 ```rust
 // Apply inside the selection pass after resolving each Set's last occurrence.
@@ -117,8 +117,8 @@ match winners.entry(key) {
 }
 ```
 
-- [ ] Add/run focused assertions for malformed IP, trailing inline comment, disabled malformed Set ignored by merge, same-Set last-wins, duplicate mapping, empty input, IPv6 and preserved line numbers; run formatting and Clippy when dependencies resolve.
-- [ ] Commit only Task 1 files with `feat: add hosts parsing and priority merge`; obtain independent spec/quality review.
+- [x] Add/run focused assertions for malformed IP, trailing inline comment, disabled malformed Set ignored by merge, same-Set last-wins, duplicate mapping, empty input, IPv6 and preserved line numbers; run formatting and Clippy when dependencies resolve.
+- [x] Commit only Task 1 files with `feat: add hosts parsing and priority merge`; obtain independent spec/quality review.
 
 ## Task 2: Durable initialization, configuration and recovery records
 
@@ -126,7 +126,7 @@ match winners.entry(key) {
 
 **Interfaces:** Consumes Config and digest. Produces Store/Pending API above. Storage files are `config.json`, `pending.json`, `original-hosts`, with private permissions; temp files stay in the same directory.
 
-- [ ] Write a failing initialization test using a temporary directory:
+- [x] Write a failing initialization test using a temporary directory:
 
 ```rust
 let store = Store::open(temp.path().to_path_buf()).unwrap();
@@ -137,9 +137,9 @@ assert_eq!(std::fs::read(temp.path().join("original-hosts")).unwrap(), b"# local
 assert_eq!(store.load().unwrap().unwrap().sets[0].content, config.sets[0].content);
 ```
 
-- [ ] Run `cargo test --manifest-path crates/hosts-core/Cargo.toml --test store --offline` and capture RED.
-- [ ] Implement exclusive original-backup creation, UTF-8 decoding (preserve source string/BOM), schema/version and unique-ID validation on load; initialize Config with one enabled Local and the original digest. An existing backup is reused only for incomplete initialization, never replaced.
-- [ ] Implement serialized writes through an exclusively created same-directory tempfile, `write_all`, `sync_all`, then an OS-correct atomic replacement. Use a vetted tempfile persistence API rather than Windows delete-then-rename. On Unix sync parent directory after rename; explicitly report platforms where durability guarantees differ.
+- [x] Run `cargo test --manifest-path crates/hosts-core/Cargo.toml --test store --offline` and capture RED.
+- [x] Implement exclusive original-backup creation, UTF-8 decoding (preserve source string/BOM), schema/version and unique-ID validation on load; initialize Config with one enabled Local and the original digest. An existing backup is reused only for incomplete initialization, never replaced.
+- [x] Implement serialized writes through an exclusively created same-directory tempfile, `write_all`, `sync_all`, then an OS-correct atomic replacement. Use a vetted tempfile persistence API rather than Windows delete-then-rename. On Unix sync parent directory after rename; explicitly report platforms where durability guarantees differ.
 
 ```rust
 let bytes = serde_json::to_vec_pretty(config)
@@ -151,8 +151,8 @@ temp.as_file().sync_all().map_err(AppError::from)?;
 temp.persist(self.dir.join("config.json")).map_err(|e| AppError::from(e.error))?;
 ```
 
-- [ ] Test missing config, corrupt/unknown version, interrupted initialization, immutable original backup, pending roundtrip, and empty directory recovery. Do not silently reset corrupt user data.
-- [ ] Run focused tests then the package suite; commit `feat: persist record sets and recovery transactions`; obtain task review.
+- [x] Test missing config, corrupt/unknown version, interrupted initialization, immutable original backup, pending roundtrip, and empty directory recovery. Do not silently reset corrupt user data.
+- [x] Run focused tests then the package suite; commit `feat: persist record sets and recovery transactions`; obtain task review.
 
 ## Task 3: Transactional automatic application and external changes
 
@@ -160,7 +160,7 @@ temp.persist(self.dir.join("config.json")).map_err(|e| AppError::from(e.error))?
 
 **Interfaces:** Consumes merge and Store; produces Service, HostsAccess, Snapshot, SyncStatus, Change and command envelope `{ expected_revision, confirm_empty, change }`. UI command handlers in Task 5 depend on these exact semantics.
 
-- [ ] Write a fake HostsAccess backed by `Rc<RefCell<Vec<u8>>>` (or thread-safe equivalent) that compares the expected digest and can inject cancellation/write/readback errors. Test cancellation does not change disk, committed Set state or revision; successful apply updates all three.
+- [x] Write a fake HostsAccess backed by `Rc<RefCell<Vec<u8>>>` (or thread-safe equivalent) that compares the expected digest and can inject cancellation/write/readback errors. Test cancellation does not change disk, committed Set state or revision; successful apply updates all three.
 
 ```rust
 assert_eq!(after_cancel.config.revision, before.config.revision);
@@ -169,8 +169,8 @@ assert_eq!(after_success.config.revision, before.config.revision + 1);
 assert_eq!(after_success.current, fake_hosts.read_text());
 ```
 
-- [ ] Run focused service tests and observe failure. Implement candidate config changes on a clone; validate IDs, exact reorder permutation and nonempty trimmed names. New Sets are disabled. Reject stale expected revisions. Save validates disabled Sets too. Deleting a disabled Set and renaming are local-only commits.
-- [ ] Use this order for system-changing commands:
+- [x] Run focused service tests and observe failure. Implement candidate config changes on a clone; validate IDs, exact reorder permutation and nonempty trimmed names. New Sets are disabled. Reject stale expected revisions. Save validates disabled Sets too. Deleting a disabled Set and renaming are local-only commits.
+- [x] Use this order for system-changing commands:
 
 ```text
 read disk -> detect external change -> merge candidate -> confirm empty output
@@ -179,9 +179,9 @@ read disk -> verify target digest -> Store.save(candidate) -> clear Pending
 return fresh Snapshot
 ```
 
-- [ ] If rendered content equals disk bytes, update local revision without elevation; do not skip external-change resolution simply because a candidate happens to match. Explicit Reapply and ImportExternal resolve external state using a fresh snapshot, still guarded by digest comparison during apply. Import creates a highest-priority enabled Set; extra mappings from old Sets remain active. Return invalid-import content to the UI as a draft, without committing an invalid Set.
-- [ ] Implement startup recovery by comparing current digest with pending target/before digests; finish candidate commit, abandon unstarted transaction, or enter recoveryRequired. After an uncertain apply error, inspect actual disk; retain pending until reconciliation, never guess that failure means no write.
-- [ ] Test all CRUD actions, reorder, save-disabled no write, empty output confirmation, external refresh/reapply/import, stale revision, pending before/after/unrelated disk, and commit failure after system write. Run package tests; commit `feat: coordinate automatic hosts application and recovery`; review.
+- [x] If rendered content equals disk bytes, update local revision without elevation; do not skip external-change resolution simply because a candidate happens to match. Explicit Reapply and ImportExternal resolve external state using a fresh snapshot, still guarded by digest comparison during apply. Import creates a highest-priority enabled Set; extra mappings from old Sets remain active. Return invalid-import content to the UI as a draft, without committing an invalid Set.
+- [x] Implement startup recovery by comparing current digest with pending target/before digests; finish candidate commit, abandon unstarted transaction, or enter recoveryRequired. After an uncertain apply error, inspect actual disk; retain pending until reconciliation, never guess that failure means no write.
+- [x] Test all CRUD actions, reorder, save-disabled no write, empty output confirmation, external refresh/reapply/import, stale revision, pending before/after/unrelated disk, and commit failure after system write. Run package tests; commit `feat: coordinate automatic hosts application and recovery`; review.
 
 ## Task 4: Restricted helper and on-demand platform authorization
 
@@ -265,13 +265,13 @@ pub struct Response {
 
 ## Task 6: Verified gpui-kit application integration
 
-**Current gate:** BLOCKED on retrieving the selected upstream source. This is an external evidence blocker, not permission waiting. Implement no guessed GPUI imports, dependency versions or window APIs. Continue Tasks 4/5 and framework-independent Task 7 checks while source is unavailable.
+**Current gate:** Source evidence available from the user-provided checkout; proceed after Task 5 review. Use the fixed revision and API references in `docs/gpui-kit-integration.md`. Resolve dependencies offline first; compilation/lockfile generation remains a distinct gate if transitive dependencies are missing. Never invent GPUI APIs or lockfile checksums.
 
 **Files after gate:** `crates/hosts-desktop/Cargo.toml`, `src/{main,app,sidebar,editor,current,dialogs,paths}.rs`, upstream-required assets/native tests, `docs/gpui-kit-integration.md`.
 
 **Interfaces:** Native view owns Session; native event handlers submit existing typed requests to Worker and apply matching responses on the UI thread. GUI never performs privileged writes, duplicates merge decisions or sends generic executable paths.
 
-- [ ] Retrieve exactly the user-selected repository or a user-provided local checkout; establish canonical identity before substituting any package. For a network-enabled environment:
+- [x] Read user-provided local checkout and establish canonical identity at revision `0cd3867e6f44e39b164b1eeb802a1fc970689b75`. For a network-enabled environment, retrieval can use:
 
 ```sh
 git clone --depth 1 https://github.com/longbridge/gpui-kit .cache/gpui-kit
@@ -280,10 +280,10 @@ cargo metadata --manifest-path .cache/gpui-kit/Cargo.toml --no-deps --format-ver
 ```
 
 - [ ] Record actual repository identity/redirect, package and import names, pinned version/commit, Rust compatibility, license/resource requirements, examples and platform CI evidence in `docs/gpui-kit-integration.md`. Select an upstream version verified to compile with Rust 1.100.1; do not silently raise the user-approved minimum or drop a platform. If no compatible supported version exists, report the concrete incompatibility.
-- [ ] Use the upstream minimal application example as the API reference for lifecycle/window creation, widgets, event subscriptions, background/UI dispatch and close interception. Then replace this gate section with exact source-backed dependency/API steps and code before dispatching framework-specific implementation. The currently unavailable APIs are deliberately not presented as executable examples.
+- [ ] Bootstrap from `examples/hello_world`: `application().with_assets(gpui_kit::assets::Assets).run`, `gpui_kit::init(cx)`, then `gpui_kit::open_window(WindowOptions::default(), cx, ...)`. Own `Entity<InputState>` and retained subscriptions (`examples/input`); render `Input` and `Button`, notify after updates. Use `ListDelegate`/`ListState` or source-supported rows for RecordSets. Retain GPUI tasks, execute worker waits in background, and update the view on the UI thread. Verify multiline editor, close interception, focus and drag callbacks against concrete upstream source before implementing each.
 - [ ] Implement the approved two-column layout: fixed Current; prioritized RecordSets with switches, drag and keyboard reorder; right-hand read-only Current or editable multiline hosts source with line numbers, diagnostics and override provenance. Connect all callbacks to reviewed Session/Worker APIs.
 - [ ] Support Ctrl/Cmd+S, dirty save/discard/cancel on selection/close, busy state during authorization, delete/empty confirmations, focus/manual refresh and explicit external import/reapply. Apply results only on the GUI thread; keep responsiveness while elevation waits.
-- [ ] Resolve private application data directories using documented native conventions and internal code, never user-editable command paths. Resolve helper beside the packaged executable with an explicit development layout; bundle required fonts/icons/assets according to actual upstream guidance.
+- [ ] Resolve private application data directories using documented native conventions and internal code, never user-editable command paths. Resolve the helper at the OS-protected installation location specified by hosts-platform; user-writable dist output is packaging input only. Register embedded GPUI Assets and bundle required resources according to upstream guidance.
 - [ ] Run native compile, upstream-supported GUI tests and real window smoke checks. Report missing display/GPU/OS environment honestly. Commit only after source review; no simulated browser frontend as a substitute.
 
 ## Task 7: Rust-only six-target verification and native packaging
