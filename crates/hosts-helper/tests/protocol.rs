@@ -4,8 +4,9 @@ use std::{fs, os::unix::fs::PermissionsExt};
 
 use hosts_core::digest;
 use hosts_helper::protocol::{
-    MAX_REQUEST_BYTES, Request, WindowsRequestPolicyFacts, helper_error_from_exit_code,
-    helper_exit_code, read_request, validate_windows_request_policy,
+    MAX_REQUEST_BYTES, Request, WindowsAceFacts, WindowsAcePrincipal, WindowsRequestPolicyFacts,
+    classify_windows_aces, helper_error_from_exit_code, helper_exit_code, read_request,
+    validate_windows_request_parent, validate_windows_request_policy,
 };
 use tempfile::tempdir;
 
@@ -141,4 +142,50 @@ fn helper_exit_codes_round_trip_stable_errors_for_windows() {
             code
         );
     }
+}
+
+#[test]
+fn windows_ace_classifier_rejects_every_portable_mutation_right() {
+    for access_mask in [0x1000_0000, 0x0000_0010, 0x0000_0100] {
+        let classification = classify_windows_aces(&[WindowsAceFacts {
+            principal: WindowsAcePrincipal::Other,
+            access_mask,
+        }]);
+        assert!(
+            classification.unprivileged_can_write,
+            "mask {access_mask:#x}"
+        );
+    }
+}
+
+#[test]
+fn windows_ace_classifier_trusts_only_explicit_trusted_installer() {
+    let classification = classify_windows_aces(&[
+        WindowsAceFacts {
+            principal: WindowsAcePrincipal::TrustedInstaller,
+            access_mask: 0x1000_0000,
+        },
+        WindowsAceFacts {
+            principal: WindowsAcePrincipal::Other,
+            access_mask: 0x0012_0089,
+        },
+    ]);
+    assert!(!classification.unprivileged_can_write);
+}
+
+#[test]
+fn windows_request_parent_must_be_a_non_reparse_directory() {
+    validate_windows_request_parent(true, false).unwrap();
+    assert_eq!(
+        validate_windows_request_parent(false, false)
+            .unwrap_err()
+            .code,
+        "unsafe_request"
+    );
+    assert_eq!(
+        validate_windows_request_parent(true, true)
+            .unwrap_err()
+            .code,
+        "unsafe_request"
+    );
 }

@@ -17,7 +17,10 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
 };
 
-use crate::protocol::{WindowsRequestPolicyFacts, validate_windows_request_policy};
+use crate::protocol::{
+    WindowsAceFacts, WindowsAcePrincipal, WindowsRequestPolicyFacts, classify_windows_aces,
+    validate_windows_request_parent, validate_windows_request_policy,
+};
 
 const TOKEN_QUERY: u32 = 0x0008;
 const TOKEN_USER_CLASS: u32 = 1;
@@ -30,8 +33,6 @@ const FILE_ALL_ACCESS: u32 = 0x001f_01ff;
 const FILE_GENERIC_READ: u32 = 0x0012_0089;
 const FILE_GENERIC_EXECUTE: u32 = 0x0012_00a0;
 const READ_CONTROL: u32 = 0x0002_0000;
-const FILE_WRITE_MASK: u32 =
-    0x4000_0000 | 0x0000_0002 | 0x0000_0004 | 0x0000_0040 | 0x0001_0000 | 0x0004_0000 | 0x0008_0000;
 const SET_ACCESS: u32 = 2;
 const SUB_CONTAINERS_AND_OBJECTS_INHERIT: u32 = 0x3;
 const TRUSTEE_IS_SID: u32 = 0;
@@ -40,6 +41,10 @@ const TRUSTEE_IS_GROUP: u32 = 2;
 const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
 const WIN_LOCAL_SYSTEM_SID: u32 = 22;
 const WIN_BUILTIN_ADMINISTRATORS_SID: u32 = 26;
+#[cfg(test)]
+const WIN_AUTHENTICATED_USER_SID: u32 = 17;
+#[cfg(test)]
+const WIN_BUILTIN_USERS_SID: u32 = 27;
 const SECURITY_MAX_SID_SIZE: usize = 68;
 
 type Handle = *mut c_void;
@@ -139,6 +144,15 @@ unsafe extern "system" {
     fn GetAce(acl: *mut Acl, index: u32, ace: *mut *mut c_void) -> i32;
     fn EqualSid(first: *mut Sid, second: *mut Sid) -> i32;
     fn CreateWellKnownSid(kind: u32, domain: *mut Sid, sid: *mut Sid, size: *mut u32) -> i32;
+    fn LookupAccountNameW(
+        system_name: *const u16,
+        account_name: *const u16,
+        sid: *mut Sid,
+        sid_size: *mut u32,
+        domain_name: *mut u16,
+        domain_size: *mut u32,
+        sid_use: *mut u32,
+    ) -> i32;
 }
 
 #[link(name = "kernel32")]
@@ -161,6 +175,14 @@ impl Drop for LocalAllocation {
         if !self.0.is_null() {
             unsafe { LocalFree(self.0) };
         }
+    }
+}
+
+struct ResolvedSid(Vec<usize>);
+
+impl ResolvedSid {
+    fn as_mut_ptr(&mut self) -> *mut Sid {
+        self.0.as_mut_ptr().cast()
     }
 }
 
@@ -280,6 +302,18 @@ pub fn validate_request_file(file: &File, parent: &Path) -> Result<(), AppError>
                 format!("cannot safely open request directory: {error}"),
             )
         })?;
+    let parent_metadata = parent_file.metadata().map_err(|error| {
+        AppError::new(
+            "unsafe_request",
+            format!("cannot inspect opened request directory: {error}"),
+        )
+    })?;
+    validate_windows_request_parent(
+        parent_metadata.is_dir(),
+        parent_metadata.file_attributes()
+            & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
+            != 0,
+    )?;
     let file_descriptor = descriptor(file)?;
     let parent_descriptor = descriptor(&parent_file)?;
     if unsafe { EqualSid(file_descriptor.owner, parent_descriptor.owner) } == 0 {
@@ -332,9 +366,12 @@ pub fn validate_installed_helper(path: &Path) -> Result<(u64, u64), AppError> {
         .map_err(|error| AppError::new("unsafe_helper", error.to_string()))?;
     let mut system = well_known_sid(WIN_LOCAL_SYSTEM_SID)
         .map_err(|error| AppError::new("unsafe_helper", error.to_string()))?;
+    let mut trusted_installer = trusted_installer_sid()
+        .map_err(|error| AppError::new("unsafe_helper", error.to_string()))?;
     let privileged_owner = unsafe {
         EqualSid(descriptor.owner, administrators.as_mut_ptr().cast()) != 0
             || EqualSid(descriptor.owner, system.as_mut_ptr().cast()) != 0
+            || EqualSid(descriptor.owner, trusted_installer.as_mut_ptr()) != 0
     };
     if !metadata.is_file()
         || metadata.file_attributes()
@@ -346,7 +383,7 @@ pub fn validate_installed_helper(path: &Path) -> Result<(u64, u64), AppError> {
     {
         return Err(AppError::new(
             "unsafe_helper",
-            "installed helper must be Administrators/System-owned with a protected non-user-writable DACL",
+            "installed helper must be Administrators, SYSTEM, or OS-resolved TrustedInstaller-owned with a protected non-user-writable DACL",
         ));
     }
     let mut ancestor = path.parent();
@@ -452,12 +489,11 @@ fn descriptor(file: &File) -> Result<DescriptorFacts, AppError> {
     }
     let mut administrators = well_known_sid(WIN_BUILTIN_ADMINISTRATORS_SID)
         .map_err(|error| AppError::new("unsafe_request", error.to_string()))?;
-    let mut owner_can_write = false;
-    let mut administrators_can_read = false;
-    let mut non_owner_can_write = false;
-    let mut unprivileged_can_write = false;
     let mut system = well_known_sid(WIN_LOCAL_SYSTEM_SID)
         .map_err(|error| AppError::new("unsafe_request", error.to_string()))?;
+    let mut trusted_installer = trusted_installer_sid()
+        .map_err(|error| AppError::new("unsafe_request", error.to_string()))?;
+    let mut ace_facts = Vec::with_capacity(unsafe { (*dacl).ace_count } as usize);
     for index in 0..unsafe { (*dacl).ace_count } {
         let mut ace = ptr::null_mut();
         if unsafe { GetAce(dacl, index as u32, &mut ace) } == 0 || ace.is_null() {
@@ -471,18 +507,23 @@ fn descriptor(file: &File) -> Result<DescriptorFacts, AppError> {
             continue;
         }
         let sid = ptr::addr_of!(ace.sid_start).cast_mut().cast::<Sid>();
-        if unsafe { EqualSid(sid, owner) } != 0 {
-            owner_can_write |= ace.mask & FILE_WRITE_MASK != 0;
+        let principal = if unsafe { EqualSid(sid, owner) } != 0 {
+            WindowsAcePrincipal::Owner
         } else if unsafe { EqualSid(sid, administrators.as_mut_ptr().cast()) } != 0 {
-            administrators_can_read |= ace.mask & FILE_GENERIC_READ == FILE_GENERIC_READ;
-            non_owner_can_write |= ace.mask & FILE_WRITE_MASK != 0;
+            WindowsAcePrincipal::Administrators
         } else if unsafe { EqualSid(sid, system.as_mut_ptr().cast()) } != 0 {
-            non_owner_can_write |= ace.mask & FILE_WRITE_MASK != 0;
+            WindowsAcePrincipal::System
+        } else if unsafe { EqualSid(sid, trusted_installer.as_mut_ptr()) } != 0 {
+            WindowsAcePrincipal::TrustedInstaller
         } else {
-            non_owner_can_write |= ace.mask & FILE_WRITE_MASK != 0;
-            unprivileged_can_write |= ace.mask & FILE_WRITE_MASK != 0;
-        }
+            WindowsAcePrincipal::Other
+        };
+        ace_facts.push(WindowsAceFacts {
+            principal,
+            access_mask: ace.mask,
+        });
     }
+    let classification = classify_windows_aces(&ace_facts);
     let mut control = 0;
     let mut revision = 0;
     if unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) } == 0 {
@@ -497,10 +538,10 @@ fn descriptor(file: &File) -> Result<DescriptorFacts, AppError> {
     Ok(DescriptorFacts {
         _allocation: allocation,
         owner,
-        owner_can_write,
-        administrators_can_read,
-        non_owner_can_write,
-        unprivileged_can_write,
+        owner_can_write: classification.owner_can_write,
+        administrators_can_read: classification.administrators_can_read,
+        non_owner_can_write: classification.non_owner_can_write,
+        unprivileged_can_write: classification.unprivileged_can_write,
         protected: control & SE_DACL_PROTECTED != 0,
     })
 }
@@ -577,6 +618,50 @@ fn well_known_sid(kind: u32) -> io::Result<Vec<u8>> {
     Ok(sid)
 }
 
+fn trusted_installer_sid() -> io::Result<ResolvedSid> {
+    let account: Vec<u16> = "NT SERVICE\\TrustedInstaller"
+        .encode_utf16()
+        .chain(Some(0))
+        .collect();
+    let mut sid_size = 0;
+    let mut domain_size = 0;
+    let mut sid_use = 0;
+    unsafe {
+        LookupAccountNameW(
+            ptr::null(),
+            account.as_ptr(),
+            ptr::null_mut(),
+            &mut sid_size,
+            ptr::null_mut(),
+            &mut domain_size,
+            &mut sid_use,
+        )
+    };
+    if sid_size == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        let word_size = mem::size_of::<usize>();
+        let mut sid = vec![0usize; (sid_size as usize).div_ceil(word_size)];
+        let mut domain = vec![0u16; domain_size.max(1) as usize];
+        if unsafe {
+            LookupAccountNameW(
+                ptr::null(),
+                account.as_ptr(),
+                sid.as_mut_ptr().cast(),
+                &mut sid_size,
+                domain.as_mut_ptr(),
+                &mut domain_size,
+                &mut sid_use,
+            )
+        } == 0
+        {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(ResolvedSid(sid))
+        }
+    }
+}
+
 fn wide_path(path: &Path) -> io::Result<Vec<u16>> {
     let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
     if wide.contains(&0) {
@@ -594,5 +679,76 @@ fn status_result(status: u32) -> io::Result<()> {
         Ok(())
     } else {
         Err(io::Error::from_raw_os_error(status as i32))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GENERIC_ALL: u32 = 0x1000_0000;
+
+    #[test]
+    fn real_dacl_classifies_users_and_authenticated_users_generic_all_as_writable() {
+        for sid_kind in [WIN_BUILTIN_USERS_SID, WIN_AUTHENTICATED_USER_SID] {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            let mut sid = well_known_sid(sid_kind).unwrap();
+            set_test_acl(file.path(), sid.as_mut_ptr().cast(), GENERIC_ALL).unwrap();
+
+            let facts = descriptor(file.as_file()).unwrap();
+            assert!(facts.unprivileged_can_write);
+        }
+    }
+
+    #[test]
+    fn real_dacl_recognizes_only_the_exact_trusted_installer_sid_as_privileged() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut trusted_installer = trusted_installer_sid().unwrap();
+        set_test_acl(file.path(), trusted_installer.as_mut_ptr(), GENERIC_ALL).unwrap();
+
+        let facts = descriptor(file.as_file()).unwrap();
+        assert!(!facts.unprivileged_can_write);
+        assert!(facts.non_owner_can_write);
+    }
+
+    #[test]
+    fn opened_request_parent_must_actually_be_a_directory() {
+        let request = tempfile::NamedTempFile::new().unwrap();
+        let fake_parent = tempfile::NamedTempFile::new().unwrap();
+
+        assert_eq!(
+            validate_request_file(request.as_file(), fake_parent.path())
+                .unwrap_err()
+                .code,
+            "unsafe_request"
+        );
+    }
+
+    fn set_test_acl(path: &Path, principal: *mut Sid, mask: u32) -> io::Result<()> {
+        with_current_user_sid(|owner| {
+            let mut entries = [
+                explicit_access(owner, FILE_ALL_ACCESS, 0, TRUSTEE_IS_USER),
+                explicit_access(principal, mask, 0, TRUSTEE_IS_GROUP),
+            ];
+            let mut acl = ptr::null_mut();
+            status_result(unsafe {
+                SetEntriesInAclW(2, entries.as_mut_ptr(), ptr::null_mut(), &mut acl)
+            })?;
+            let _acl = LocalAllocation(acl.cast());
+            let mut path = wide_path(path)?;
+            status_result(unsafe {
+                SetNamedSecurityInfoW(
+                    path.as_mut_ptr(),
+                    SE_FILE_OBJECT,
+                    OWNER_SECURITY_INFORMATION
+                        | DACL_SECURITY_INFORMATION
+                        | PROTECTED_DACL_SECURITY_INFORMATION,
+                    owner,
+                    ptr::null_mut(),
+                    acl,
+                    ptr::null_mut(),
+                )
+            })
+        })
     }
 }

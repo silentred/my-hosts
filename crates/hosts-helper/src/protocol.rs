@@ -27,6 +27,84 @@ pub struct WindowsRequestPolicyFacts {
     pub dacl_is_protected: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowsAcePrincipal {
+    Owner,
+    Administrators,
+    System,
+    TrustedInstaller,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowsAceFacts {
+    pub principal: WindowsAcePrincipal,
+    pub access_mask: u32,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct WindowsAclClassification {
+    pub owner_can_write: bool,
+    pub administrators_can_read: bool,
+    pub non_owner_can_write: bool,
+    pub unprivileged_can_write: bool,
+}
+
+pub fn classify_windows_aces(aces: &[WindowsAceFacts]) -> WindowsAclClassification {
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const FILE_GENERIC_READ: u32 = 0x0012_0089;
+
+    let mut classification = WindowsAclClassification::default();
+    for ace in aces {
+        let can_write = windows_mask_allows_mutation(ace.access_mask);
+        match ace.principal {
+            WindowsAcePrincipal::Owner => classification.owner_can_write |= can_write,
+            WindowsAcePrincipal::Administrators => {
+                classification.administrators_can_read |= ace.access_mask & GENERIC_READ != 0
+                    || ace.access_mask & FILE_GENERIC_READ == FILE_GENERIC_READ
+                    || ace.access_mask & 0x1000_0000 != 0;
+                classification.non_owner_can_write |= can_write;
+            }
+            WindowsAcePrincipal::System | WindowsAcePrincipal::TrustedInstaller => {
+                classification.non_owner_can_write |= can_write;
+            }
+            WindowsAcePrincipal::Other => {
+                classification.non_owner_can_write |= can_write;
+                classification.unprivileged_can_write |= can_write;
+            }
+        }
+    }
+    classification
+}
+
+fn windows_mask_allows_mutation(mask: u32) -> bool {
+    const MUTATION_RIGHTS: u32 = 0x1000_0000 // GENERIC_ALL
+        | 0x4000_0000 // GENERIC_WRITE
+        | 0x0000_0002 // FILE_WRITE_DATA
+        | 0x0000_0004 // FILE_APPEND_DATA
+        | 0x0000_0010 // FILE_WRITE_EA
+        | 0x0000_0040 // FILE_DELETE_CHILD
+        | 0x0000_0100 // FILE_WRITE_ATTRIBUTES
+        | 0x0001_0000 // DELETE
+        | 0x0004_0000 // WRITE_DAC
+        | 0x0008_0000; // WRITE_OWNER
+    mask & MUTATION_RIGHTS != 0
+}
+
+pub fn validate_windows_request_parent(
+    is_directory: bool,
+    is_reparse_point: bool,
+) -> Result<(), AppError> {
+    if is_directory && !is_reparse_point {
+        Ok(())
+    } else {
+        Err(AppError::new(
+            "unsafe_request",
+            "request parent must be an opened non-reparse directory",
+        ))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HelperResult {
