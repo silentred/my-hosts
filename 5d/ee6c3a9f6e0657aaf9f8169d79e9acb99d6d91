@@ -1,0 +1,36 @@
+crates/hosts-core/src/error.rs
+  s_ce0267a9a605f1::t_3bdc1266a5244f 14-15,24,37,40-43
+  s_ce0267a9a605f1::t_f4096c1cde275a 44
+crates/hosts-core/tests/service.rs
+  s_ce0267a9a605f1::t_082ac62d1b7df7 11-12,21
+  s_ce0267a9a605f1::t_0be0414ce47928 7-8,115-122,183-392,395-448,450-480,482-486,488-492,494-558
+  s_ce0267a9a605f1::t_f857fd1476bb28 393-394,449,481,487,493,631-635,664-667
+  s_ce0267a9a605f1::t_a0bfc1c990deff 18-20,30-33,51-62,67-70,83-94,559-630,636-643,645,647-660,669-688
+  s_ce0267a9a605f1::t_95796ed9afdf2d 1-6,9-10,13-17,22-29,34-50,63-66,71-82,95-114,123-182,764
+  s_ce0267a9a605f1::t_c53cbd09e3472a 644,646,661-663,668,689-763
+crates/hosts-core/src/service.rs
+  s_ce0267a9a605f1::t_f857fd1476bb28 49-52,64-67,347-352,360-365,425-426
+  s_ce0267a9a605f1::t_953799b6cc1dec 37,46-48,53-56,86-88,423,435-438
+  s_ce0267a9a605f1::t_3bdc1266a5244f 1-36,38-45,57-63,68-85,89-178,183-346,353-359,366-422,424,427-434,439
+  s_ce0267a9a605f1::t_e3a29a8e549f7a 179-182
+crates/hosts-core/src/lib.rs
+  s_ce0267a9a605f1::t_3bdc1266a5244f 5,11-12,15
+crates/hosts-core/src/model.rs
+  s_ce0267a9a605f1::t_3bdc1266a5244f 65-107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.4",
+  "base_commit_sha": "5dee6c3a9f6e0657aaf9f8169d79e9acb99d6d91",
+  "prompts": {},
+  "sessions": {
+    "s_ce0267a9a605f1": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a23fb5-d87d-7a61-805d-e174bc587559",
+        "model": "gpt-5.6-sol"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  }
+}
