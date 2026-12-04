@@ -4,9 +4,10 @@ use std::{fs, os::unix::fs::PermissionsExt};
 
 use hosts_core::digest;
 use hosts_helper::protocol::{
-    MAX_REQUEST_BYTES, Request, WindowsAceFacts, WindowsAcePrincipal, WindowsRequestPolicyFacts,
-    classify_windows_aces, helper_error_from_exit_code, helper_exit_code, read_request,
-    validate_windows_request_parent, validate_windows_request_policy,
+    MAX_REQUEST_BYTES, Request, WindowsAceFacts, WindowsAceKind, WindowsAcePrincipal,
+    WindowsRequestPolicyFacts, classify_windows_aces, helper_error_from_exit_code,
+    helper_exit_code, read_request, validate_windows_request_parent,
+    validate_windows_request_policy,
 };
 use tempfile::tempdir;
 
@@ -150,7 +151,10 @@ fn windows_ace_classifier_rejects_every_portable_mutation_right() {
         let classification = classify_windows_aces(&[WindowsAceFacts {
             principal: WindowsAcePrincipal::Other,
             access_mask,
-        }]);
+            kind: WindowsAceKind::AccessAllowed,
+            inherit_only: false,
+        }])
+        .unwrap();
         assert!(
             classification.unprivileged_can_write,
             "mask {access_mask:#x}"
@@ -164,12 +168,43 @@ fn windows_ace_classifier_trusts_only_explicit_trusted_installer() {
         WindowsAceFacts {
             principal: WindowsAcePrincipal::TrustedInstaller,
             access_mask: 0x1000_0000,
+            kind: WindowsAceKind::AccessAllowed,
+            inherit_only: false,
         },
         WindowsAceFacts {
             principal: WindowsAcePrincipal::Other,
             access_mask: 0x0012_0089,
+            kind: WindowsAceKind::AccessAllowed,
+            inherit_only: false,
         },
-    ]);
+    ])
+    .unwrap();
+    assert!(!classification.unprivileged_can_write);
+}
+
+#[test]
+fn windows_ace_classifier_rejects_unsupported_access_granting_aces() {
+    let error = classify_windows_aces(&[WindowsAceFacts {
+        principal: WindowsAcePrincipal::Other,
+        access_mask: 0x1000_0000,
+        kind: WindowsAceKind::UnsupportedAccessGranting,
+        inherit_only: false,
+    }])
+    .unwrap_err();
+
+    assert_eq!(error.code, "unsafe_request");
+}
+
+#[test]
+fn windows_ace_classifier_ignores_inherit_only_access() {
+    let classification = classify_windows_aces(&[WindowsAceFacts {
+        principal: WindowsAcePrincipal::Other,
+        access_mask: 0x1000_0000,
+        kind: WindowsAceKind::AccessAllowed,
+        inherit_only: true,
+    }])
+    .unwrap();
+
     assert!(!classification.unprivileged_can_write);
 }
 

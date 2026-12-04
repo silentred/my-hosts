@@ -37,9 +37,18 @@ pub enum WindowsAcePrincipal {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowsAceKind {
+    AccessAllowed,
+    AccessDenied,
+    UnsupportedAccessGranting,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WindowsAceFacts {
     pub principal: WindowsAcePrincipal,
     pub access_mask: u32,
+    pub kind: WindowsAceKind,
+    pub inherit_only: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -50,12 +59,27 @@ pub struct WindowsAclClassification {
     pub unprivileged_can_write: bool,
 }
 
-pub fn classify_windows_aces(aces: &[WindowsAceFacts]) -> WindowsAclClassification {
+pub fn classify_windows_aces(
+    aces: &[WindowsAceFacts],
+) -> Result<WindowsAclClassification, AppError> {
     const GENERIC_READ: u32 = 0x8000_0000;
     const FILE_GENERIC_READ: u32 = 0x0012_0089;
 
     let mut classification = WindowsAclClassification::default();
     for ace in aces {
+        if ace.inherit_only {
+            continue;
+        }
+        match ace.kind {
+            WindowsAceKind::AccessDenied => continue,
+            WindowsAceKind::UnsupportedAccessGranting => {
+                return Err(AppError::new(
+                    "unsafe_request",
+                    "request DACL contains an unsupported access-granting ACE",
+                ));
+            }
+            WindowsAceKind::AccessAllowed => {}
+        }
         let can_write = windows_mask_allows_mutation(ace.access_mask);
         match ace.principal {
             WindowsAcePrincipal::Owner => classification.owner_can_write |= can_write,
@@ -74,7 +98,7 @@ pub fn classify_windows_aces(aces: &[WindowsAceFacts]) -> WindowsAclClassificati
             }
         }
     }
-    classification
+    Ok(classification)
 }
 
 fn windows_mask_allows_mutation(mask: u32) -> bool {

@@ -18,8 +18,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 
 use crate::protocol::{
-    WindowsAceFacts, WindowsAcePrincipal, WindowsRequestPolicyFacts, classify_windows_aces,
-    validate_windows_request_parent, validate_windows_request_policy,
+    WindowsAceFacts, WindowsAceKind, WindowsAcePrincipal, WindowsRequestPolicyFacts,
+    classify_windows_aces, validate_windows_request_parent, validate_windows_request_policy,
 };
 
 const TOKEN_QUERY: u32 = 0x0008;
@@ -39,6 +39,17 @@ const TRUSTEE_IS_SID: u32 = 0;
 const TRUSTEE_IS_USER: u32 = 1;
 const TRUSTEE_IS_GROUP: u32 = 2;
 const ACCESS_ALLOWED_ACE_TYPE: u8 = 0;
+const ACCESS_DENIED_ACE_TYPE: u8 = 1;
+#[cfg(test)]
+const ACCESS_ALLOWED_OBJECT_ACE_TYPE: u8 = 5;
+const ACCESS_DENIED_OBJECT_ACE_TYPE: u8 = 6;
+#[cfg(test)]
+const ACCESS_ALLOWED_CALLBACK_ACE_TYPE: u8 = 9;
+const ACCESS_DENIED_CALLBACK_ACE_TYPE: u8 = 10;
+#[cfg(test)]
+const ACCESS_ALLOWED_CALLBACK_OBJECT_ACE_TYPE: u8 = 11;
+const ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE: u8 = 12;
+const INHERIT_ONLY_ACE: u8 = 0x08;
 const WIN_LOCAL_SYSTEM_SID: u32 = 22;
 const WIN_BUILTIN_ADMINISTRATORS_SID: u32 = 26;
 #[cfg(test)]
@@ -90,7 +101,7 @@ struct Acl {
 #[repr(C)]
 struct AceHeader {
     ace_type: u8,
-    _ace_flags: u8,
+    ace_flags: u8,
     _ace_size: u16,
 }
 
@@ -502,28 +513,15 @@ fn descriptor(file: &File) -> Result<DescriptorFacts, AppError> {
                 "request DACL contains an invalid ACE",
             ));
         }
-        let ace = unsafe { &*ace.cast::<AccessAllowedAce>() };
-        if ace.header.ace_type != ACCESS_ALLOWED_ACE_TYPE {
-            continue;
-        }
-        let sid = ptr::addr_of!(ace.sid_start).cast_mut().cast::<Sid>();
-        let principal = if unsafe { EqualSid(sid, owner) } != 0 {
-            WindowsAcePrincipal::Owner
-        } else if unsafe { EqualSid(sid, administrators.as_mut_ptr().cast()) } != 0 {
-            WindowsAcePrincipal::Administrators
-        } else if unsafe { EqualSid(sid, system.as_mut_ptr().cast()) } != 0 {
-            WindowsAcePrincipal::System
-        } else if unsafe { EqualSid(sid, trusted_installer.as_mut_ptr()) } != 0 {
-            WindowsAcePrincipal::TrustedInstaller
-        } else {
-            WindowsAcePrincipal::Other
-        };
-        ace_facts.push(WindowsAceFacts {
-            principal,
-            access_mask: ace.mask,
-        });
+        ace_facts.push(ace_facts_from_raw(
+            ace,
+            owner,
+            administrators.as_mut_ptr().cast(),
+            system.as_mut_ptr().cast(),
+            trusted_installer.as_mut_ptr(),
+        ));
     }
-    let classification = classify_windows_aces(&ace_facts);
+    let classification = classify_windows_aces(&ace_facts)?;
     let mut control = 0;
     let mut revision = 0;
     if unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) } == 0 {
@@ -544,6 +542,53 @@ fn descriptor(file: &File) -> Result<DescriptorFacts, AppError> {
         unprivileged_can_write: classification.unprivileged_can_write,
         protected: control & SE_DACL_PROTECTED != 0,
     })
+}
+
+fn ace_facts_from_raw(
+    ace: *mut c_void,
+    owner: *mut Sid,
+    administrators: *mut Sid,
+    system: *mut Sid,
+    trusted_installer: *mut Sid,
+) -> WindowsAceFacts {
+    let header = unsafe { &*ace.cast::<AceHeader>() };
+    let inherit_only = header.ace_flags & INHERIT_ONLY_ACE != 0;
+    let kind = match header.ace_type {
+        ACCESS_ALLOWED_ACE_TYPE => WindowsAceKind::AccessAllowed,
+        ACCESS_DENIED_ACE_TYPE
+        | ACCESS_DENIED_OBJECT_ACE_TYPE
+        | ACCESS_DENIED_CALLBACK_ACE_TYPE
+        | ACCESS_DENIED_CALLBACK_OBJECT_ACE_TYPE => WindowsAceKind::AccessDenied,
+        _ => WindowsAceKind::UnsupportedAccessGranting,
+    };
+    if kind != WindowsAceKind::AccessAllowed {
+        return WindowsAceFacts {
+            principal: WindowsAcePrincipal::Other,
+            access_mask: 0,
+            kind,
+            inherit_only,
+        };
+    }
+
+    let ace = unsafe { &*ace.cast::<AccessAllowedAce>() };
+    let sid = ptr::addr_of!(ace.sid_start).cast_mut().cast::<Sid>();
+    let principal = if unsafe { EqualSid(sid, owner) } != 0 {
+        WindowsAcePrincipal::Owner
+    } else if unsafe { EqualSid(sid, administrators) } != 0 {
+        WindowsAcePrincipal::Administrators
+    } else if unsafe { EqualSid(sid, system) } != 0 {
+        WindowsAcePrincipal::System
+    } else if unsafe { EqualSid(sid, trusted_installer) } != 0 {
+        WindowsAcePrincipal::TrustedInstaller
+    } else {
+        WindowsAcePrincipal::Other
+    };
+    WindowsAceFacts {
+        principal,
+        access_mask: ace.mask,
+        kind,
+        inherit_only,
+    }
 }
 
 fn explicit_access(
@@ -724,11 +769,70 @@ mod tests {
         );
     }
 
+    #[test]
+    fn real_dacl_ignores_inherit_only_write_access_for_the_current_directory() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut users = well_known_sid(WIN_BUILTIN_USERS_SID).unwrap();
+        set_test_acl_with_inheritance(
+            directory.path(),
+            users.as_mut_ptr().cast(),
+            GENERIC_ALL,
+            SUB_CONTAINERS_AND_OBJECTS_INHERIT | INHERIT_ONLY_ACE as u32,
+        )
+        .unwrap();
+        let directory_file = OpenOptions::new()
+            .read(true)
+            .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(directory.path())
+            .unwrap();
+
+        let facts = descriptor(&directory_file).unwrap();
+        assert!(!facts.unprivileged_can_write);
+    }
+
+    #[test]
+    fn raw_callback_and_object_access_grants_fail_closed() {
+        for ace_type in [
+            ACCESS_ALLOWED_OBJECT_ACE_TYPE,
+            ACCESS_ALLOWED_CALLBACK_ACE_TYPE,
+            ACCESS_ALLOWED_CALLBACK_OBJECT_ACE_TYPE,
+        ] {
+            let mut header = AceHeader {
+                ace_type,
+                ace_flags: 0,
+                _ace_size: mem::size_of::<AceHeader>() as u16,
+            };
+            let facts = ace_facts_from_raw(
+                ptr::addr_of_mut!(header).cast(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+            );
+
+            assert_eq!(
+                classify_windows_aces(&[facts]).unwrap_err().code,
+                "unsafe_request"
+            );
+        }
+    }
+
     fn set_test_acl(path: &Path, principal: *mut Sid, mask: u32) -> io::Result<()> {
+        set_test_acl_with_inheritance(path, principal, mask, 0)
+    }
+
+    fn set_test_acl_with_inheritance(
+        path: &Path,
+        principal: *mut Sid,
+        mask: u32,
+        inheritance: u32,
+    ) -> io::Result<()> {
         with_current_user_sid(|owner| {
             let mut entries = [
                 explicit_access(owner, FILE_ALL_ACCESS, 0, TRUSTEE_IS_USER),
-                explicit_access(principal, mask, 0, TRUSTEE_IS_GROUP),
+                explicit_access(principal, mask, inheritance, TRUSTEE_IS_GROUP),
             ];
             let mut acl = ptr::null_mut();
             status_result(unsafe {
