@@ -9,6 +9,28 @@ pub fn helper_parameters(request: &Path) -> Result<String, AppError> {
     Ok(format!("apply-hosts --request {}", quote_argument(request)))
 }
 
+pub fn classify_wait_result(result: u32) -> Result<(), AppError> {
+    match result {
+        0 => Ok(()),
+        0xffff_ffff => Err(AppError::new(
+            "helper_wait_failed",
+            "waiting for the elevated helper failed",
+        )),
+        value => Err(AppError::new(
+            "helper_wait_uncertain",
+            format!("unexpected elevated-helper wait result {value}"),
+        )),
+    }
+}
+
+#[cfg(target_os = "windows")]
+pub(crate) fn inspect_installed_helper(
+    path: &Path,
+) -> Result<crate::StoredHelperIdentity, AppError> {
+    let (first, second) = hosts_helper::windows_security::validate_installed_helper(path)?;
+    Ok(crate::StoredHelperIdentity { first, second })
+}
+
 fn quote_argument(argument: &str) -> String {
     let mut quoted = String::from("\"");
     let mut backslashes = 0;
@@ -74,7 +96,11 @@ pub(crate) fn authorize(helper: &Path, request: &Path) -> Result<(), AppError> {
             "Windows elevation returned no process handle",
         ));
     }
-    unsafe { WaitForSingleObject(execute.hProcess, INFINITE) };
+    let wait_result = unsafe { WaitForSingleObject(execute.hProcess, INFINITE) };
+    if let Err(error) = classify_wait_result(wait_result) {
+        unsafe { CloseHandle(execute.hProcess) };
+        return Err(error);
+    }
     let mut exit_code = 1u32;
     let got_exit = unsafe { GetExitCodeProcess(execute.hProcess, &mut exit_code) };
     unsafe { CloseHandle(execute.hProcess) };
@@ -85,9 +111,8 @@ pub(crate) fn authorize(helper: &Path, request: &Path) -> Result<(), AppError> {
         ));
     }
     if exit_code != 0 {
-        return Err(AppError::new(
-            "helper_failed",
-            format!("elevated hosts helper exited with status {exit_code}"),
+        return Err(hosts_helper::protocol::helper_error_from_exit_code(
+            exit_code,
         ));
     }
     Ok(())

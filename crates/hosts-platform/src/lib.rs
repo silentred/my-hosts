@@ -11,8 +11,60 @@ pub mod linux;
 pub mod macos;
 pub mod windows;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HelperPathPolicyFacts {
+    pub regular_file: bool,
+    pub final_symlink: bool,
+    pub privileged_owner: bool,
+    pub writable_by_unprivileged: bool,
+    pub ancestors_privileged: bool,
+    pub ancestors_writable_by_unprivileged: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct StoredHelperIdentity {
+    pub first: u64,
+    pub second: u64,
+}
+
+pub fn validate_helper_path_policy(facts: HelperPathPolicyFacts) -> Result<(), AppError> {
+    if facts.regular_file
+        && !facts.final_symlink
+        && facts.privileged_owner
+        && !facts.writable_by_unprivileged
+        && facts.ancestors_privileged
+        && !facts.ancestors_writable_by_unprivileged
+    {
+        Ok(())
+    } else {
+        Err(AppError::new(
+            "unsafe_helper",
+            "helper must be a privileged-owner regular file under privileged, non-user-writable ancestors",
+        ))
+    }
+}
+
+pub fn validate_helper_identity(
+    expected: StoredHelperIdentity,
+    actual: StoredHelperIdentity,
+) -> Result<(), AppError> {
+    if expected == actual {
+        Ok(())
+    } else {
+        Err(AppError::new(
+            "helper_changed",
+            "installed helper identity changed before authorization",
+        ))
+    }
+}
+
+pub fn decode_helper_error(output: &[u8], exit_code: u32) -> AppError {
+    hosts_helper::protocol::helper_error_from_output(output, exit_code)
+}
+
 pub struct SystemHosts {
     helper_path: PathBuf,
+    helper_identity: StoredHelperIdentity,
     target_path: PathBuf,
 }
 
@@ -24,26 +76,10 @@ impl SystemHosts {
                 "helper path must be absolute",
             ));
         }
-        let metadata = fs::symlink_metadata(&helper_path).map_err(|error| {
-            AppError::new(
-                "invalid_helper",
-                format!("cannot inspect helper executable: {error}"),
-            )
-        })?;
-        if !metadata.is_file() || metadata.file_type().is_symlink() {
-            return Err(AppError::new(
-                "invalid_helper",
-                "helper must be a regular, non-symlink file",
-            ));
-        }
-        let helper_path = fs::canonicalize(helper_path).map_err(|error| {
-            AppError::new(
-                "invalid_helper",
-                format!("cannot resolve helper executable: {error}"),
-            )
-        })?;
+        let helper_identity = inspect_installed_helper(&helper_path)?;
         Ok(Self {
             helper_path,
+            helper_identity,
             target_path: production_hosts_path()?,
         })
     }
@@ -110,6 +146,8 @@ impl HostsAccess for SystemHosts {
 
     fn apply(&self, expected_digest: &str, content: &str) -> Result<(), AppError> {
         let (_request_directory, request_path) = self.create_request(expected_digest, content)?;
+        let current_identity = inspect_installed_helper(&self.helper_path)?;
+        validate_helper_identity(self.helper_identity, current_identity)?;
         authorize(&self.helper_path, &request_path)?;
         let actual = self.read()?;
         if digest(&actual) != digest(content.as_bytes()) {
@@ -120,6 +158,72 @@ impl HostsAccess for SystemHosts {
         }
         Ok(())
     }
+}
+
+#[cfg(unix)]
+fn inspect_installed_helper(path: &Path) -> Result<StoredHelperIdentity, AppError> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .map_err(|error| {
+            AppError::new(
+                "unsafe_helper",
+                format!("cannot safely open installed helper: {error}"),
+            )
+        })?;
+    let metadata = file.metadata().map_err(|error| {
+        AppError::new(
+            "unsafe_helper",
+            format!("cannot inspect installed helper: {error}"),
+        )
+    })?;
+    let mut ancestors_privileged = true;
+    let mut ancestors_writable = false;
+    let mut ancestor = path.parent();
+    while let Some(directory) = ancestor {
+        let ancestor_metadata = fs::symlink_metadata(directory).map_err(|error| {
+            AppError::new(
+                "unsafe_helper",
+                format!(
+                    "cannot inspect helper ancestor {}: {error}",
+                    directory.display()
+                ),
+            )
+        })?;
+        ancestors_privileged &= ancestor_metadata.is_dir()
+            && !ancestor_metadata.file_type().is_symlink()
+            && ancestor_metadata.uid() == 0;
+        ancestors_writable |= ancestor_metadata.mode() & 0o022 != 0;
+        ancestor = directory.parent();
+    }
+    validate_helper_path_policy(HelperPathPolicyFacts {
+        regular_file: metadata.is_file() && metadata.nlink() == 1 && metadata.mode() & 0o111 != 0,
+        final_symlink: metadata.file_type().is_symlink(),
+        privileged_owner: metadata.uid() == 0,
+        writable_by_unprivileged: metadata.mode() & 0o022 != 0,
+        ancestors_privileged,
+        ancestors_writable_by_unprivileged: ancestors_writable,
+    })?;
+    Ok(StoredHelperIdentity {
+        first: metadata.dev(),
+        second: metadata.ino(),
+    })
+}
+
+#[cfg(windows)]
+fn inspect_installed_helper(path: &Path) -> Result<StoredHelperIdentity, AppError> {
+    windows::inspect_installed_helper(path)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn inspect_installed_helper(_path: &Path) -> Result<StoredHelperIdentity, AppError> {
+    Err(AppError::new(
+        "unsupported_platform",
+        "installed helper validation is unsupported on this platform",
+    ))
 }
 
 #[cfg(target_os = "macos")]
@@ -158,7 +262,7 @@ fn set_private_directory(path: &Path) -> Result<(), AppError> {
 
 #[cfg(windows)]
 fn set_private_directory(path: &Path) -> Result<(), AppError> {
-    hosts_core::secure_current_user_path(path, true)
+    hosts_helper::windows_security::secure_request_path(path, true)
 }
 
 #[cfg(not(any(unix, windows)))]
@@ -180,7 +284,7 @@ fn set_private_file_options(_options: &mut fs::OpenOptions) {}
 
 #[cfg(windows)]
 fn secure_created_file(path: &Path) -> Result<(), AppError> {
-    hosts_core::secure_current_user_path(path, false)
+    hosts_helper::windows_security::secure_request_path(path, false)
 }
 
 #[cfg(not(windows))]

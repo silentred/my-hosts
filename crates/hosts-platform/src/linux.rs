@@ -1,6 +1,5 @@
 use std::{ffi::OsString, path::Path};
 
-#[cfg(target_os = "linux")]
 use hosts_core::AppError;
 
 pub fn helper_arguments(helper: &Path, request: &Path) -> Vec<OsString> {
@@ -12,11 +11,29 @@ pub fn helper_arguments(helper: &Path, request: &Path) -> Vec<OsString> {
     ]
 }
 
+pub fn classify_pkexec_failure(code: Option<i32>, details: &[u8]) -> AppError {
+    match code {
+        Some(126) => AppError::new(
+            "authorization_cancelled",
+            "polkit authentication was dismissed",
+        ),
+        Some(127) => AppError::new(
+            "authorization_failed",
+            "polkit could not obtain authorization; verify that an authentication agent is available",
+        ),
+        Some(code) => crate::decode_helper_error(details, code as u32),
+        None => AppError::new(
+            "helper_failed",
+            "privileged hosts helper terminated without an exit status",
+        ),
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn authorize(helper: &Path, request: &Path) -> Result<(), AppError> {
-    let status = std::process::Command::new("pkexec")
+    let output = std::process::Command::new("pkexec")
         .args(helper_arguments(helper, request))
-        .status()
+        .output()
         .map_err(|error| {
             let code = if error.kind() == std::io::ErrorKind::NotFound {
                 "authorization_unavailable"
@@ -25,21 +42,10 @@ pub(crate) fn authorize(helper: &Path, request: &Path) -> Result<(), AppError> {
             };
             AppError::new(code, format!("cannot launch pkexec: {error}"))
         })?;
-    if status.success() {
+    if output.status.success() {
         return Ok(());
     }
-    match status.code() {
-        Some(126) => Err(AppError::new(
-            "authorization_denied",
-            "pkexec refused to run the hosts helper",
-        )),
-        Some(127) => Err(AppError::new(
-            "authorization_cancelled",
-            "polkit authentication was cancelled or no authentication agent was available",
-        )),
-        code => Err(AppError::new(
-            "helper_failed",
-            format!("privileged hosts helper exited with status {code:?}"),
-        )),
-    }
+    let mut details = output.stderr;
+    details.extend_from_slice(&output.stdout);
+    Err(classify_pkexec_failure(output.status.code(), &details))
 }

@@ -1,5 +1,7 @@
 pub mod protocol;
 pub mod replace;
+#[cfg(windows)]
+pub mod windows_security;
 
 use std::path::PathBuf;
 

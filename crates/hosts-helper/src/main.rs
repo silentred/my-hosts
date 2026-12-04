@@ -1,23 +1,17 @@
 use std::{env, path::PathBuf, process::ExitCode};
 
 use hosts_core::AppError;
+use hosts_helper::protocol::{HelperResult, helper_exit_code};
 use hosts_helper::{production_hosts_path, protocol::read_request, replace::replace_target};
-use serde::Serialize;
-
-#[derive(Serialize)]
-struct ResultMessage<'a> {
-    code: &'a str,
-    message: &'a str,
-}
 
 fn main() -> ExitCode {
     match run() {
         Ok(()) => {
             println!(
                 "{}",
-                serde_json::to_string(&ResultMessage {
-                    code: "ok",
-                    message: "hosts replaced"
+                serde_json::to_string(&HelperResult {
+                    code: "ok".to_owned(),
+                    message: "hosts replaced".to_owned()
                 })
                 .unwrap()
             );
@@ -26,13 +20,13 @@ fn main() -> ExitCode {
         Err(error) => {
             eprintln!(
                 "{}",
-                serde_json::to_string(&ResultMessage {
-                    code: &error.code,
-                    message: &error.message
+                serde_json::to_string(&HelperResult {
+                    code: error.code.clone(),
+                    message: error.message.clone()
                 })
                 .unwrap()
             );
-            ExitCode::FAILURE
+            ExitCode::from(helper_exit_code(&error.code))
         }
     }
 }

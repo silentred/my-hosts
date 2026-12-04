@@ -18,6 +18,126 @@ pub struct Request {
     pub content: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WindowsRequestPolicyFacts {
+    pub file_owner_matches_directory_owner: bool,
+    pub owner_can_write: bool,
+    pub administrators_can_read: bool,
+    pub non_owner_can_write: bool,
+    pub dacl_is_protected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HelperResult {
+    pub code: String,
+    pub message: String,
+}
+
+pub fn validate_windows_request_policy(facts: WindowsRequestPolicyFacts) -> Result<(), AppError> {
+    if facts.file_owner_matches_directory_owner
+        && facts.owner_can_write
+        && facts.administrators_can_read
+        && !facts.non_owner_can_write
+        && facts.dacl_is_protected
+    {
+        Ok(())
+    } else {
+        Err(AppError::new(
+            "unsafe_request",
+            "request ACL must be protected, owner-writable, Administrators-readable, and deny writes to other identities",
+        ))
+    }
+}
+
+pub fn helper_exit_code(code: &str) -> u8 {
+    match code {
+        "digest_conflict" => 20,
+        "recovery_required" => 21,
+        "invalid_request" => 22,
+        "invalid_request_path" => 23,
+        "request_too_large" => 24,
+        "unsafe_request" => 25,
+        "unsafe_target" => 26,
+        "invalid_hosts" => 27,
+        "digest_mismatch" => 28,
+        "replace_uncertain" => 29,
+        "metadata_failed" => 30,
+        "immutable_target" => 31,
+        "hosts_read_failed" => 32,
+        "hosts_too_large" => 33,
+        "backup_failed" => 34,
+        "replace_failed" => 35,
+        "request_read_failed" => 36,
+        "hosts_path_error" => 37,
+        "unsafe_lock" => 38,
+        "unsafe_backup" => 39,
+        "invalid_arguments" => 40,
+        _ => 41,
+    }
+}
+
+pub fn helper_error_from_exit_code(exit_code: u32) -> AppError {
+    let (code, message) = match exit_code {
+        20 => ("digest_conflict", "hosts target changed before replacement"),
+        21 => ("recovery_required", "hosts backup recovery is required"),
+        22 => ("invalid_request", "helper rejected the request"),
+        23 => ("invalid_request_path", "helper rejected the request path"),
+        24 => ("request_too_large", "helper request is too large"),
+        25 => ("unsafe_request", "helper rejected an unsafe request"),
+        26 => ("unsafe_target", "helper rejected an unsafe hosts target"),
+        27 => ("invalid_hosts", "helper rejected hosts content"),
+        28 => (
+            "digest_mismatch",
+            "helper request digest does not match content",
+        ),
+        29 => (
+            "replace_uncertain",
+            "hosts replacement outcome is uncertain",
+        ),
+        30 => ("metadata_failed", "hosts metadata preservation failed"),
+        31 => ("immutable_target", "hosts target is immutable"),
+        32 => (
+            "hosts_read_failed",
+            "helper could not read the hosts target",
+        ),
+        33 => ("hosts_too_large", "hosts target is too large"),
+        34 => ("backup_failed", "hosts recovery backup failed"),
+        35 => ("replace_failed", "hosts replacement failed"),
+        36 => ("request_read_failed", "helper could not read the request"),
+        37 => (
+            "hosts_path_error",
+            "helper could not resolve the hosts path",
+        ),
+        38 => ("unsafe_lock", "helper rejected an unsafe replacement lock"),
+        39 => ("unsafe_backup", "helper rejected an unsafe recovery backup"),
+        40 => ("invalid_arguments", "helper rejected its command arguments"),
+        _ => ("helper_failed", "privileged hosts helper failed"),
+    };
+    AppError::new(code, format!("{message} (exit status {exit_code})"))
+}
+
+pub fn helper_error_from_output(output: &[u8], exit_code: u32) -> AppError {
+    try_helper_error_from_output(output).unwrap_or_else(|| helper_error_from_exit_code(exit_code))
+}
+
+pub fn try_helper_error_from_output(output: &[u8]) -> Option<AppError> {
+    for start in output
+        .iter()
+        .enumerate()
+        .filter_map(|(index, byte)| (*byte == b'{').then_some(index))
+        .rev()
+    {
+        if let Some(relative_end) = output[start..].iter().rposition(|byte| *byte == b'}') {
+            let end = start + relative_end + 1;
+            if let Ok(result) = serde_json::from_slice::<HelperResult>(&output[start..end]) {
+                return Some(AppError::new(result.code, result.message));
+            }
+        }
+    }
+    None
+}
+
 pub fn read_request(path: &Path) -> Result<Request, AppError> {
     if !path.is_absolute() {
         return Err(AppError::new(
@@ -168,19 +288,18 @@ fn validate_request_file(path: &Path, file: &File) -> Result<(), AppError> {
 }
 
 #[cfg(windows)]
-fn validate_request_file(_path: &Path, file: &File) -> Result<(), AppError> {
+fn validate_request_file(path: &Path, file: &File) -> Result<(), AppError> {
     use std::os::windows::fs::MetadataExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
 
     let metadata = file.metadata().map_err(|error| {
         AppError::new("unsafe_request", format!("cannot inspect request: {error}"))
     })?;
-    let parent = _path
+    let parent = path
         .parent()
         .ok_or_else(|| AppError::new("invalid_request_path", "request has no parent directory"))?;
     if !metadata.is_file()
         || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-        || metadata.number_of_links().unwrap_or(0) != 1
         || metadata.len() > MAX_REQUEST_BYTES as u64
     {
         return Err(AppError::new(
@@ -188,7 +307,6 @@ fn validate_request_file(_path: &Path, file: &File) -> Result<(), AppError> {
             "request is not a bounded regular file",
         ));
     }
-    hosts_core::validate_current_user_path(parent, true)?;
-    hosts_core::validate_current_user_path(_path, false)?;
+    crate::windows_security::validate_request_file(file, parent)?;
     Ok(())
 }

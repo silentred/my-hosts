@@ -1,6 +1,6 @@
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::{Read, Seek, Write},
     os::{
         fd::AsRawFd,
         unix::fs::{MetadataExt, OpenOptionsExt},
@@ -23,6 +23,7 @@ pub fn replace_target(target: &Path, request: &Request) -> Result<(), AppError> 
     let parent = target
         .parent()
         .ok_or_else(|| AppError::new("unsafe_target", "hosts target has no parent"))?;
+    let _replacement_lock = acquire_replacement_lock(parent)?;
     let mut original = open_target(target)?;
     let metadata = original
         .metadata()
@@ -56,32 +57,21 @@ pub fn replace_target(target: &Path, request: &Request) -> Result<(), AppError> 
 
     let stage_path = sibling_path(parent, ".hosts-manager-stage");
     let backup_path = parent.join(".hosts-manager.backup");
-    if backup_path
-        .try_exists()
-        .map_err(|error| io_error("replace_failed", "cannot inspect recovery backup", error))?
-    {
-        return Err(AppError::new(
-            "recovery_required",
-            format!(
-                "a prior recovery backup remains at {}",
-                backup_path.display()
-            ),
-        ));
-    }
-    let mut stage = create_private(&stage_path)?;
-    let mut backup = match create_private(&backup_path) {
+    let pending_backup_path = parent.join(".hosts-manager.backup.next");
+    reconcile_pending_backup(parent, &pending_backup_path, &backup_path)?;
+    let mut stage = CleanupFile::new(&stage_path, create_private(&stage_path)?);
+    let mut pending_backup = match create_private(&pending_backup_path) {
         Ok(file) => file,
         Err(error) => {
-            let _ = fs::remove_file(&stage_path);
             return Err(error);
         }
     };
 
     let before_replace = (|| {
-        backup
+        pending_backup
             .write_all(&original_bytes)
             .map_err(|error| io_error("backup_failed", "cannot write recovery backup", error))?;
-        backup
+        pending_backup
             .sync_all()
             .map_err(|error| io_error("backup_failed", "cannot flush recovery backup", error))?;
 
@@ -101,8 +91,7 @@ pub fn replace_target(target: &Path, request: &Request) -> Result<(), AppError> 
         Ok::<(), AppError>(())
     })();
     if let Err(error) = before_replace {
-        let _ = fs::remove_file(&stage_path);
-        let _ = fs::remove_file(&backup_path);
+        let _ = fs::remove_file(&pending_backup_path);
         return Err(error);
     }
 
@@ -110,8 +99,8 @@ pub fn replace_target(target: &Path, request: &Request) -> Result<(), AppError> 
         AppError::new(
             "replace_uncertain",
             format!(
-                "cannot atomically replace hosts; backup retained at {}: {error}",
-                backup_path.display()
+                "cannot atomically replace hosts; pending backup retained at {}: {error}",
+                pending_backup_path.display()
             ),
         )
     })?;
@@ -119,8 +108,8 @@ pub fn replace_target(target: &Path, request: &Request) -> Result<(), AppError> 
         return Err(AppError::new(
             "replace_uncertain",
             format!(
-                "hosts was replaced but directory flush failed; backup retained at {}: {error}",
-                backup_path.display()
+                "hosts was replaced but directory flush failed; pending backup retained at {}: {error}",
+                pending_backup_path.display()
             ),
         ));
     }
@@ -128,8 +117,8 @@ pub fn replace_target(target: &Path, request: &Request) -> Result<(), AppError> 
         AppError::new(
             "replace_uncertain",
             format!(
-                "hosts was replaced but readback failed; backup retained at {}: {error}",
-                backup_path.display()
+                "hosts was replaced but readback failed; pending backup retained at {}: {error}",
+                pending_backup_path.display()
             ),
         )
     })?;
@@ -137,22 +126,137 @@ pub fn replace_target(target: &Path, request: &Request) -> Result<(), AppError> 
         return Err(AppError::new(
             "replace_uncertain",
             format!(
-                "hosts readback did not match; backup retained at {}",
-                backup_path.display()
+                "hosts readback did not match; pending backup retained at {}",
+                pending_backup_path.display()
             ),
         ));
     }
 
-    fs::remove_file(&backup_path).map_err(|error| {
+    fs::rename(&pending_backup_path, &backup_path).map_err(|error| {
         AppError::new(
             "replace_uncertain",
             format!(
-                "hosts was replaced but recovery backup cleanup failed at {}: {error}",
+                "hosts was replaced but backup rotation failed from {} to {}: {error}",
+                pending_backup_path.display(),
                 backup_path.display()
             ),
         )
     })?;
     sync_directory(parent)?;
+    Ok(())
+}
+
+struct CleanupFile {
+    path: PathBuf,
+    file: File,
+}
+
+impl CleanupFile {
+    fn new(path: &Path, file: File) -> Self {
+        Self {
+            path: path.to_owned(),
+            file,
+        }
+    }
+}
+
+impl std::ops::Deref for CleanupFile {
+    type Target = File;
+
+    fn deref(&self) -> &Self::Target {
+        &self.file
+    }
+}
+
+impl std::ops::DerefMut for CleanupFile {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.file
+    }
+}
+
+impl Drop for CleanupFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.path);
+    }
+}
+
+fn acquire_replacement_lock(parent: &Path) -> Result<File, AppError> {
+    let path = parent.join(".hosts-manager.lock");
+    let file = match OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(&path)
+    {
+        Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+            let file = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(&path)
+                .map_err(|open_error| {
+                    io_error(
+                        "unsafe_lock",
+                        "cannot safely open replacement lock",
+                        open_error,
+                    )
+                })?;
+            validate_private_helper_file(&file, "replacement lock")?;
+            file
+        }
+        Err(error) => {
+            return Err(io_error(
+                "replace_failed",
+                "cannot create replacement lock",
+                error,
+            ));
+        }
+    };
+    file.lock().map_err(|error| {
+        io_error(
+            "replace_failed",
+            "cannot acquire hosts replacement lock",
+            error,
+        )
+    })?;
+    Ok(file)
+}
+
+fn reconcile_pending_backup(parent: &Path, pending: &Path, backup: &Path) -> Result<(), AppError> {
+    if !pending
+        .try_exists()
+        .map_err(|error| io_error("backup_failed", "cannot inspect pending backup", error))?
+    {
+        return Ok(());
+    }
+    let file = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(pending)
+        .map_err(|error| io_error("backup_failed", "cannot safely open pending backup", error))?;
+    validate_private_helper_file(&file, "pending backup")?;
+    fs::rename(pending, backup)
+        .map_err(|error| io_error("backup_failed", "cannot reconcile pending backup", error))?;
+    sync_directory(parent)
+}
+
+fn validate_private_helper_file(file: &File, name: &str) -> Result<(), AppError> {
+    let metadata = file
+        .metadata()
+        .map_err(|error| io_error("unsafe_backup", &format!("cannot inspect {name}"), error))?;
+    if !metadata.is_file()
+        || metadata.nlink() != 1
+        || metadata.uid() != unsafe { libc::geteuid() }
+        || metadata.mode() & 0o077 != 0
+    {
+        return Err(AppError::new(
+            "unsafe_backup",
+            format!("{name} is not a private, singly-linked regular file"),
+        ));
+    }
     Ok(())
 }
 
@@ -165,12 +269,18 @@ fn open_target(path: &Path) -> Result<File, AppError> {
 }
 
 fn read_target(path: &Path) -> std::io::Result<Vec<u8>> {
-    let file = OpenOptions::new()
+    let mut file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)?;
+    read_open_file(&mut file)
+}
+
+fn read_open_file(file: &mut File) -> std::io::Result<Vec<u8>> {
+    file.rewind()?;
     let mut bytes = Vec::new();
-    file.take((MAX_REQUEST_BYTES + 1) as u64)
+    Read::by_ref(file)
+        .take((MAX_REQUEST_BYTES + 1) as u64)
         .read_to_end(&mut bytes)?;
     if bytes.len() > MAX_REQUEST_BYTES {
         return Err(std::io::Error::other(
@@ -268,7 +378,7 @@ fn verify_unchanged(
     initial: &fs::Metadata,
     expected_digest: &str,
 ) -> Result<(), AppError> {
-    let current = open_target(target)?;
+    let mut current = open_target(target)?;
     let metadata = current
         .metadata()
         .map_err(|error| io_error("unsafe_target", "cannot reinspect hosts target", error))?;
@@ -279,7 +389,7 @@ fn verify_unchanged(
             "hosts target identity changed before replacement",
         ));
     }
-    let bytes = read_target(target)
+    let bytes = read_open_file(&mut current)
         .map_err(|error| io_error("hosts_read_failed", "cannot reread hosts target", error))?;
     if digest(&bytes) != expected_digest {
         return Err(AppError::new(

@@ -3,7 +3,10 @@
 use std::{fs, os::unix::fs::PermissionsExt};
 
 use hosts_core::digest;
-use hosts_helper::protocol::{MAX_REQUEST_BYTES, Request, read_request};
+use hosts_helper::protocol::{
+    MAX_REQUEST_BYTES, Request, WindowsRequestPolicyFacts, helper_error_from_exit_code,
+    helper_exit_code, read_request, validate_windows_request_policy,
+};
 use tempfile::tempdir;
 
 fn private_dir() -> tempfile::TempDir {
@@ -90,5 +93,52 @@ fn rejects_digest_mismatch_and_invalid_hosts_content() {
         fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
         let error = read_request(&path).unwrap_err();
         assert_eq!(error.code, expected_code);
+    }
+}
+
+#[test]
+fn windows_request_policy_allows_owner_writes_and_alternate_admin_reads() {
+    let accepted = WindowsRequestPolicyFacts {
+        file_owner_matches_directory_owner: true,
+        owner_can_write: true,
+        administrators_can_read: true,
+        non_owner_can_write: false,
+        dacl_is_protected: true,
+    };
+    validate_windows_request_policy(accepted).unwrap();
+
+    for rejected in [
+        WindowsRequestPolicyFacts {
+            administrators_can_read: false,
+            ..accepted
+        },
+        WindowsRequestPolicyFacts {
+            non_owner_can_write: true,
+            ..accepted
+        },
+        WindowsRequestPolicyFacts {
+            file_owner_matches_directory_owner: false,
+            ..accepted
+        },
+    ] {
+        assert_eq!(
+            validate_windows_request_policy(rejected).unwrap_err().code,
+            "unsafe_request"
+        );
+    }
+}
+
+#[test]
+fn helper_exit_codes_round_trip_stable_errors_for_windows() {
+    for code in [
+        "digest_conflict",
+        "recovery_required",
+        "unsafe_target",
+        "replace_uncertain",
+    ] {
+        assert_eq!(
+            helper_error_from_exit_code(helper_exit_code(code) as u32).code,
+            code
+        );
     }
 }

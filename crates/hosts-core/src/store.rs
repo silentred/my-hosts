@@ -319,18 +319,6 @@ fn normalize_private_path(path: &Path, directory: bool) -> Result<(), AppError> 
 }
 
 #[cfg(windows)]
-pub fn secure_current_user_path(path: &Path, directory: bool) -> Result<(), AppError> {
-    windows_security::set_current_user_only(path, directory)
-        .map_err(|error| io_error("path_privacy_failed", path, error))
-}
-
-#[cfg(windows)]
-pub fn validate_current_user_path(path: &Path, directory: bool) -> Result<(), AppError> {
-    windows_security::validate_current_user_only(path, directory)
-        .map_err(|error| io_error("unsafe_private_path", path, error))
-}
-
-#[cfg(windows)]
 fn normalize_private_path(path: &Path, directory: bool) -> Result<(), AppError> {
     windows_security::set_current_user_only(path, directory)
         .map_err(|error| io_error("store_privacy_failed", path, error))

@@ -33,6 +33,11 @@ pub(crate) fn authorize(helper: &Path, request: &Path) -> Result<(), AppError> {
     if output.status.success() {
         return Ok(());
     }
+    let mut details = output.stderr.clone();
+    details.extend_from_slice(&output.stdout);
+    if let Some(error) = hosts_helper::protocol::try_helper_error_from_output(&details) {
+        return Err(error);
+    }
     let detail = String::from_utf8_lossy(&output.stderr);
     let lower = detail.to_ascii_lowercase();
     if lower.contains("cancel") || lower.contains("-128") {
