@@ -1,0 +1,127 @@
+name: Build and release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build ${{ matrix.platform }}
+    if: github.event_name == 'workflow_dispatch' || !github.event.deleted
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows-amd64
+            runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            binary: hosts-desktop.exe
+            extension: zip
+          - platform: darwin-arm64
+            runner: macos-15
+            target: aarch64-apple-darwin
+            binary: hosts-desktop
+            extension: pkg
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
+      TARGET: ${{ matrix.target }}
+      DESKTOP: crates/hosts-desktop/Cargo.toml
+      CARGO_TARGET_DIR: target
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Rust
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET"
+
+      - name: Determine package version
+        env:
+          PLATFORM: ${{ matrix.platform }}
+          EXTENSION: ${{ matrix.extension }}
+        run: |
+          version=$(cargo metadata --manifest-path "$DESKTOP" --locked --no-deps --format-version 1 |
+            jq -ej '.packages[] | select(.name == "hosts-desktop").version')
+          if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != "v$version" ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match desktop version $version"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "ASSET=my-hosts-v$version-$PLATFORM.$EXTENSION" >> "$GITHUB_ENV"
+
+      - name: Build and stage native executable
+        env:
+          BINARY: ${{ matrix.binary }}
+        run: |
+          cargo build --manifest-path "$DESKTOP" --locked --release --target "$TARGET"
+          cargo run --manifest-path crates/xtask/Cargo.toml --locked -- stage \
+            --desktop "target/$TARGET/release/$BINARY" --target "$TARGET" \
+            --out dist/stage --version "$VERSION"
+
+      - name: Package Windows ZIP
+        if: runner.os == 'Windows'
+        working-directory: dist/stage
+        run: |
+          7z a -tzip "../$ASSET" "My Hosts"
+          7z t "../$ASSET"
+
+      - name: Package macOS installer
+        if: runner.os == 'macOS'
+        run: |
+          pkgbuild --root dist/stage/root --component-plist packaging/macos/components.plist \
+            --scripts packaging/macos/scripts --identifier com.my-hosts.installer \
+            --version "$VERSION" --install-location / --ownership recommended "dist/$ASSET"
+          pkgutil --payload-files "dist/$ASSET"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ${{ matrix.platform }}
+          path: dist/${{ env.ASSET }}
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          path: assets
+          merge-multiple: true
+
+      - name: Publish both packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          windows="my-hosts-$TAG-windows-amd64.zip"
+          macos="my-hosts-$TAG-darwin-arm64.pkg"
+          test -s "assets/$windows" && test -s "assets/$macos" || exit 1
+          if release=$(gh release view "$TAG" --json isDraft,assets); then
+            if [[ $(jq -r '.isDraft' <<< "$release") == false ]]; then
+              jq -e --arg win "$windows" --arg mac "$macos" \
+                '([.assets[].name] | contains([$win, $mac]))' <<< "$release"
+              exit
+            fi
+          else
+            gh release create "$TAG" --draft --verify-tag --title "My Hosts $TAG" --generate-notes \
+              --notes 'Unsigned packages: Windows AMD64 ZIP and macOS Apple Silicon installer.'
+          fi
+          gh release upload "$TAG" "assets/$windows" "assets/$macos" --clobber
+          gh release edit "$TAG" --draft=false

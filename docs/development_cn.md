@@ -4,11 +4,11 @@
 
 ## 技术基线
 
-- Rust 最低版本为 1.100.1，CI 同时使用 1.100.1 和当前 stable。
+- Rust 最低版本为 1.100.1，发布构建固定使用该版本。
 - Rust edition 为 2024。
 - 桌面 GUI 使用 gpui-kit 0.12.0，固定到提交 `0cd3867e6f44e39b164b1eeb802a1fc970689b75`。
 - 每个 crate 独立维护清单和 lockfile。常规命令应通过 `--manifest-path` 指定包，并使用 `--locked`。
-- 目标平台为 Windows、Linux 和 macOS 的 x86_64、arm64。CI 为这六个目标配置了对应架构的原生 runner。
+- 产品目标覆盖 Windows、Linux 和 macOS 的 x86_64、arm64。本版自动发布 Windows AMD64 和 macOS arm64。
 - 发布载荷只有一个桌面可执行文件。它同时提供普通用户 GUI 和受控的内部提权会话入口。
 
 ## 组件职责
@@ -120,26 +120,27 @@ bash scripts/testing/macos-e2e.sh
 
 权限缺失应报告为 blocked，不能静默跳过或记为通过。设置 `MY_HOSTS_E2E_KEEP=1` 可保留成功运行的日志和辅助功能树。失败运行默认保留诊断材料。Windows UI Automation 和 Linux AT-SPI 的原生测试仍需分别建设。
 
-## CI 与目标平台
+## GitHub Release
 
-项目的 CI 验证矩阵在以下原生 self-hosted runner 上使用 Rust 1.100.1 和 stable。
+[Build and release](../.github/workflows/release.yml) 使用 GitHub 托管 runner 并行构建两个原生发行包。
 
-| Target | Runner 标签 |
-| --- | --- |
-| `x86_64-pc-windows-msvc` | `my-hosts-windows-x64` |
-| `aarch64-pc-windows-msvc` | `my-hosts-windows-arm64` |
-| `x86_64-unknown-linux-gnu` | `my-hosts-linux-x64` |
-| `aarch64-unknown-linux-gnu` | `my-hosts-linux-arm64` |
-| `x86_64-apple-darwin` | `my-hosts-macos-x64` |
-| `aarch64-apple-darwin` | `my-hosts-macos-arm64` |
+| 平台 | Rust target | Runner | 发布文件 |
+| --- | --- | --- | --- |
+| Windows AMD64 | `x86_64-pc-windows-msvc` | `windows-2022` | `my-hosts-vX.Y.Z-windows-amd64.zip` |
+| macOS Apple Silicon | `aarch64-apple-darwin` | `macos-15` | `my-hosts-vX.Y.Z-darwin-arm64.pkg` |
 
-每个目标运行各包的格式检查、锁定测试和 Clippy，并构建桌面版 release 二进制。stable runner 额外生成 staging 载荷。macOS 还检查 Accessibility harness 和旧安装迁移脚本。Linux 从原生二进制推导运行时依赖。
+**试构建。** 工作流进入默认分支后，在 GitHub 的 **Actions → Build and release → Run workflow** 选择分支运行。两个包可从运行页的 Artifacts 下载。日常 push 和 PR 不触发发布。
 
-来自 fork 的 pull request 在分配 self-hosted runner 前被跳过。工作流不使用 `pull_request_target`。CI 采用固定 commit 的 GitHub Actions，更新引用时需要重新核对来源。
+**正式发布。** 在要发布的提交中确认 `crates/hosts-desktop/Cargo.toml` 的包版本，并确保该提交已包含此工作流。以包版本 `0.1.0` 为例，在该提交上创建并推送标签：
 
-CI 通过只说明对应任务执行成功。它不证明原生窗口可用、安装路径安全、授权行为正确、签名有效或真实 Hosts 写入成功。
+```sh
+git tag -a v0.1.0 -m 'My Hosts v0.1.0'
+git push origin v0.1.0
+```
 
-Linux runner 需要 gpui-kit 的原生构建依赖，以及 `dpkg-dev` 和 `dpkg-deb`。原生启动验证还需要 Wayland 或 X11 会话、字体、GPU/Vulkan 支持和 polkit agent。macOS runner 需要对应 SDK、Xcode Command Line Tools、`pkgbuild` 和 `pkgutil`。Windows runner 需要对应架构的 MSVC 工具链。
+只有推送形如 `v1.2.3` 的正式版本标签才触发发布流程。两个构建都会核对标签和包版本。两者都打包成功后，发布任务将文件上传到同名 Release 草稿，再公开发布。失败时可在 Actions 页面重跑该次任务，继续上传未完成的草稿。
+
+两个发行包均未签名。Windows ZIP 内含可执行文件及第三方许可证，系统 Hosts 提权写入仍依赖下文的受保护安装位置。
 
 ## Staging 与打包
 
