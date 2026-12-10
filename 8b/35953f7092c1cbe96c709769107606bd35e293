@@ -1,0 +1,22 @@
+README.md
+  s_31253bc556ed6d::t_38d1fae02ff775 3,7-10,12,14,18-19
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8b35953f7092c1cbe96c709769107606bd35e293",
+  "prompts": {},
+  "sessions": {
+    "s_31253bc556ed6d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25f02-16fc-7d43-bfd0-2b51cf780f4f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  },
+  "trace_turns": {
+    "t_38d1fae02ff775": 18
+  }
+}
