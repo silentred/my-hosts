@@ -267,6 +267,59 @@ fn local_crud_validates_drafts_and_never_writes_hosts() {
 }
 
 #[test]
+fn intentional_rename_to_legacy_local_name_survives_reopen() {
+    let temp = tempfile::tempdir().unwrap();
+    let content = "127.0.0.1 localhost\n";
+    let legacy = Config {
+        version: 1,
+        revision: 0,
+        sets: vec![RecordSet {
+            id: "local".to_owned(),
+            name: "Local".to_owned(),
+            content: content.to_owned(),
+            enabled: true,
+        }],
+        applied_digest: digest(content.as_bytes()),
+    };
+    std::fs::write(
+        temp.path().join("config.json"),
+        serde_json::to_vec(&legacy).unwrap(),
+    )
+    .unwrap();
+    let hosts = FakeHosts::new(content);
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let mut service = Service::open(store, hosts.clone()).unwrap();
+    let snapshot = service.snapshot().unwrap();
+    assert_eq!(snapshot.config.version, 2);
+    assert_eq!(snapshot.config.sets[0].name, "本机配置");
+
+    let renamed = service
+        .change(command(
+            snapshot.config.revision,
+            Change::Rename {
+                id: "local".to_owned(),
+                name: "Local".to_owned(),
+            },
+        ))
+        .unwrap();
+
+    assert_eq!(renamed.config.version, 2);
+    assert_eq!(renamed.config.sets[0].name, "Local");
+    drop(service);
+
+    let durable: Config =
+        serde_json::from_slice(&std::fs::read(temp.path().join("config.json")).unwrap()).unwrap();
+    assert_eq!(durable.version, 2);
+    assert_eq!(durable.sets[0].name, "Local");
+
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let mut reopened = Service::open(store, hosts).unwrap();
+    let snapshot = reopened.snapshot().unwrap();
+    assert_eq!(snapshot.config.version, 2);
+    assert_eq!(snapshot.config.sets[0].name, "Local");
+}
+
+#[test]
 fn rejects_stale_revision_bad_names_missing_ids_and_invalid_reorders() {
     let (_temp, _hosts, mut service) = open_service("127.0.0.1 localhost\n");
     let snapshot = service.snapshot().unwrap();
@@ -476,11 +529,11 @@ fn recovery_fixture(disk: &str) -> (tempfile::TempDir, FakeHosts, Config, Config
     let before = store.initialize(before_content.as_bytes()).unwrap();
     let target_content = "127.0.0.2 target.test\n";
     let candidate = Config {
-        version: 1,
+        version: 2,
         revision: 1,
         sets: vec![RecordSet {
             id: "local".to_owned(),
-            name: "Local".to_owned(),
+            name: "本机配置".to_owned(),
             content: target_content.to_owned(),
             enabled: true,
         }],

@@ -1,4 +1,4 @@
-use hosts_core::{RecordSet, merge};
+use hosts_core::{RecordSet, merge, merge_with_origins, origin_key};
 
 fn set(id: &str, name: &str, content: &str, enabled: bool) -> RecordSet {
     RecordSet {
@@ -58,6 +58,27 @@ fn same_set_last_occurrence_wins_and_duplicate_aliases_emit_once() {
         result.content,
         "10.0.0.1 keep.test\n10.0.0.2 REPEATED.test\n"
     );
+}
+
+#[test]
+fn exposes_exact_winning_origins_for_native_consumers() {
+    let (result, origins) = merge_with_origins(&[
+        set(
+            "high",
+            "High priority",
+            "10.0.0.1 repeated.test\n10.0.0.2 REPEATED.test alias.test\n",
+            true,
+        ),
+        set("low", "Low priority", "10.0.0.3 alias.test\n", true),
+    ])
+    .unwrap();
+
+    assert_eq!(result.content, "10.0.0.2 REPEATED.test alias.test\n");
+    let repeated = &origins[&origin_key("repeated.test.", false)];
+    assert_eq!(repeated.set_id, "high");
+    assert_eq!(repeated.line, 2);
+    assert_eq!(repeated.ip, "10.0.0.2");
+    assert_eq!(origins[&origin_key("ALIAS.TEST", false)].set_id, "high");
 }
 
 #[test]

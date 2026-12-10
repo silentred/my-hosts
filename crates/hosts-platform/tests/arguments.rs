@@ -1,4 +1,6 @@
-use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+use std::path::Path;
+#[cfg(unix)]
+use std::{fs, os::unix::fs::PermissionsExt};
 
 use hosts_platform::{
     HelperPathPolicyFacts, StoredHelperIdentity, decode_helper_error, linux, macos,
@@ -9,7 +11,7 @@ use hosts_platform::{
 fn macos_program_is_static_and_quotes_only_argv_values() {
     assert_eq!(
         macos::authorization_script(),
-        "on run argv\n    set helperPath to item 1 of argv\n    set requestPath to item 2 of argv\n    do shell script (quoted form of helperPath & \" apply-hosts --request \" & quoted form of requestPath) with administrator privileges\nend run"
+        "on run argv\n    set helperPath to item 1 of argv\n    set requestPath to item 2 of argv\n    do shell script (quoted form of helperPath & \" --privileged-session --bootstrap \" & quoted form of requestPath) with administrator privileges\nend run"
     );
     assert!(!macos::authorization_script().contains("hosts content"));
     let helper = Path::new("/Applications/Hosts O'Clock/助手");
@@ -27,8 +29,8 @@ fn linux_uses_a_fixed_argv_without_a_shell() {
         linux::helper_arguments(helper, request),
         [
             helper.as_os_str(),
-            "apply-hosts".as_ref(),
-            "--request".as_ref(),
+            "--privileged-session".as_ref(),
+            "--bootstrap".as_ref(),
             request.as_os_str()
         ]
     );
@@ -38,7 +40,7 @@ fn linux_uses_a_fixed_argv_without_a_shell() {
 fn windows_arguments_quote_spaces_apostrophes_and_unicode() {
     assert_eq!(
         windows::helper_parameters(Path::new(r"C:\Users\Zoë O'Neil\request.json")).unwrap(),
-        r#"apply-hosts --request "C:\Users\Zoë O'Neil\request.json""#
+        r#"--privileged-session --bootstrap "C:\Users\Zoë O'Neil\request.json""#
     );
 }
 
@@ -106,6 +108,7 @@ fn helper_result_codes_survive_authorization_wrappers() {
 }
 
 #[test]
+#[cfg(unix)]
 fn system_hosts_rejects_a_user_owned_build_artifact() {
     let directory = tempfile::tempdir().unwrap();
     let helper = directory.path().join("hosts-helper");

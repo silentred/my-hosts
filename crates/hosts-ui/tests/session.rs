@@ -140,6 +140,50 @@ fn dirty_close_can_save_then_closes_only_after_success() {
 }
 
 #[test]
+fn clean_close_is_ready_immediately_without_confirmation() {
+    let mut session = Session::new(snapshot(0));
+    session
+        .select(Selection::RecordSet("local".into()))
+        .unwrap();
+
+    assert!(session.request_close().unwrap());
+    assert_eq!(session.confirmation(), None);
+    assert!(!session.take_close_ready());
+}
+
+#[test]
+fn dirty_close_can_discard_the_selected_draft_and_close() {
+    let mut session = Session::new(snapshot(0));
+    session
+        .select(Selection::RecordSet("local".into()))
+        .unwrap();
+    session.edit("127.0.0.3 discarded.test\n".into()).unwrap();
+
+    assert!(!session.request_close().unwrap());
+    assert!(session.confirm_dirty_discard().unwrap());
+
+    assert_eq!(session.draft("local"), None);
+    assert_eq!(session.confirmation(), None);
+    assert!(session.take_close_ready());
+    assert!(!session.take_close_ready());
+}
+
+#[test]
+fn selecting_the_dirty_current_selection_is_a_no_op() {
+    let mut session = Session::new(snapshot(0));
+    let selected = Selection::RecordSet("local".into());
+    session.select(selected.clone()).unwrap();
+    session.edit("127.0.0.3 unchanged.test\n".into()).unwrap();
+
+    session.select(selected.clone()).unwrap();
+
+    assert_eq!(session.selection(), &selected);
+    assert_eq!(session.draft("local"), Some("127.0.0.3 unchanged.test\n"));
+    assert!(session.is_dirty("local"));
+    assert_eq!(session.confirmation(), None);
+}
+
+#[test]
 fn failed_dirty_close_save_is_not_completed_by_refresh_success() {
     let mut session = Session::new(snapshot(0));
     session
@@ -353,6 +397,28 @@ fn successful_save_clears_only_the_saved_draft_and_commits_result() {
 }
 
 #[test]
+fn discard_draft_removes_only_an_existing_record_sets_draft() {
+    let mut session = Session::new(snapshot(0));
+    session
+        .select(Selection::RecordSet("local".into()))
+        .unwrap();
+    session.edit("127.0.0.1 localhost\n".into()).unwrap();
+    session.select(Selection::RecordSet("work".into())).unwrap();
+    session.edit("127.0.0.3 work.test\n".into()).unwrap();
+
+    session.discard_draft("local").unwrap();
+
+    assert_eq!(session.draft("local"), None);
+    assert!(!session.is_dirty("local"));
+    assert_eq!(session.draft("work"), Some("127.0.0.3 work.test\n"));
+    assert_eq!(
+        session.discard_draft("missing").unwrap_err().code,
+        "record_set_not_found"
+    );
+    assert_eq!(session.draft("work"), Some("127.0.0.3 work.test\n"));
+}
+
+#[test]
 fn busy_and_stale_results_never_mutate_session() {
     let mut session = Session::new(snapshot(3));
     let id = session.begin_refresh().unwrap();
@@ -560,4 +626,24 @@ fn command_apis_use_committed_revision_and_import_errors_keep_raw_draft() {
         None,
     );
     assert_eq!(session.import_draft(), Some("not valid hosts\n"));
+}
+
+#[test]
+fn successful_import_clears_a_previous_failed_import_draft() {
+    let mut session = Session::new(snapshot(0));
+    session.begin_import("Broken".into()).unwrap();
+    let failed_id = session.active_request_id().unwrap();
+    session.complete(
+        failed_id,
+        Err(AppError::new("invalid_hosts", "invalid import").with_draft("bad hosts\n")),
+        None,
+    );
+    assert_eq!(session.import_draft(), Some("bad hosts\n"));
+
+    session.begin_import("Imported".into()).unwrap();
+    let imported_id = session.active_request_id().unwrap();
+    session.complete(imported_id, Ok(snapshot(1)), None);
+
+    assert_eq!(session.import_draft(), None);
+    assert_eq!(session.last_error(), None);
 }

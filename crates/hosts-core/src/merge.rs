@@ -2,7 +2,9 @@ use std::collections::{HashMap, hash_map::Entry};
 
 use crate::{Diagnostic, MergeResult, Origin, Override, ParsedLine, ParsedSet, RecordSet, parse};
 
-type ConflictKey = (String, bool);
+pub type OriginKey = (String, bool);
+pub type OriginIndex = HashMap<OriginKey, Origin>;
+type ConflictKey = OriginKey;
 type Occurrence = (usize, usize);
 
 struct EnabledSet<'a> {
@@ -12,6 +14,12 @@ struct EnabledSet<'a> {
 }
 
 pub fn merge(sets: &[RecordSet]) -> Result<MergeResult, Vec<Diagnostic>> {
+    merge_with_origins(sets).map(|(result, _)| result)
+}
+
+pub fn merge_with_origins(
+    sets: &[RecordSet],
+) -> Result<(MergeResult, OriginIndex), Vec<Diagnostic>> {
     let mut enabled = Vec::new();
     let mut diagnostics = Vec::new();
 
@@ -71,7 +79,7 @@ pub fn merge(sets: &[RecordSet]) -> Result<MergeResult, Vec<Diagnostic>> {
         render_set(set, &winners, &mut content);
     }
 
-    Ok(MergeResult { content, overrides })
+    Ok((MergeResult { content, overrides }, winners))
 }
 
 fn last_occurrences(parsed: &ParsedSet) -> HashMap<ConflictKey, Occurrence> {
@@ -139,8 +147,12 @@ fn render_set(set: &EnabledSet<'_>, winners: &HashMap<ConflictKey, Origin>, outp
     }
 }
 
-fn conflict_key(domain: &str, is_ipv6: bool) -> ConflictKey {
+pub fn origin_key(domain: &str, is_ipv6: bool) -> OriginKey {
     (canonical_domain(domain), is_ipv6)
+}
+
+fn conflict_key(domain: &str, is_ipv6: bool) -> ConflictKey {
+    origin_key(domain, is_ipv6)
 }
 
 fn canonical_domain(domain: &str) -> String {

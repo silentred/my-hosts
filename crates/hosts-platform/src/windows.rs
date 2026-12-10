@@ -6,7 +6,10 @@ pub fn helper_parameters(request: &Path) -> Result<String, AppError> {
     let request = request.to_str().ok_or_else(|| {
         AppError::new("invalid_request_path", "request path is not valid Unicode")
     })?;
-    Ok(format!("apply-hosts --request {}", quote_argument(request)))
+    Ok(format!(
+        "--privileged-session --bootstrap {}",
+        quote_argument(request)
+    ))
 }
 
 pub fn classify_wait_result(result: u32) -> Result<(), AppError> {

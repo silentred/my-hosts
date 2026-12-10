@@ -1,6 +1,5 @@
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -9,6 +8,7 @@ use hosts_helper::{production_hosts_path, protocol::Request};
 
 pub mod linux;
 pub mod macos;
+mod session;
 pub mod windows;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,7 +39,7 @@ pub fn validate_helper_path_policy(facts: HelperPathPolicyFacts) -> Result<(), A
     } else {
         Err(AppError::new(
             "unsafe_helper",
-            "helper must be a privileged-owner regular file under privileged, non-user-writable ancestors",
+            "installed application must be a privileged-owner regular file under privileged, non-user-writable ancestors",
         ))
     }
 }
@@ -53,7 +53,7 @@ pub fn validate_helper_identity(
     } else {
         Err(AppError::new(
             "helper_changed",
-            "installed helper identity changed before authorization",
+            "installed application identity changed before authorization; restart after an update",
         ))
     }
 }
@@ -66,72 +66,38 @@ pub struct SystemHosts {
     helper_path: PathBuf,
     helper_identity: StoredHelperIdentity,
     target_path: PathBuf,
+    session: std::sync::Mutex<Option<session::SessionClient>>,
+}
+
+/// Exercise native authorization and session reuse without sending any hosts write.
+pub fn check_authorization(application: PathBuf) -> Result<(), AppError> {
+    validate_installed_application(&application)?;
+    let session = session::SessionClient::start(application)?;
+    session.ping()?;
+    session.ping()
 }
 
 impl SystemHosts {
     pub fn new(helper_path: PathBuf) -> Result<Self, AppError> {
-        if !helper_path.is_absolute() {
-            return Err(AppError::new(
-                "invalid_helper",
-                "helper path must be absolute",
-            ));
-        }
-        let helper_identity = inspect_installed_helper(&helper_path)?;
+        let helper_identity = validate_installed_application(&helper_path)?;
         Ok(Self {
             helper_path,
             helper_identity,
             target_path: production_hosts_path()?,
+            session: std::sync::Mutex::new(None),
         })
     }
+}
 
-    fn create_request(
-        &self,
-        expected_digest: &str,
-        content: &str,
-    ) -> Result<(tempfile::TempDir, PathBuf), AppError> {
-        let directory = tempfile::Builder::new()
-            .prefix("hosts-manager-request-")
-            .tempdir()
-            .map_err(|error| {
-                AppError::new(
-                    "request_create_failed",
-                    format!("cannot create private request directory: {error}"),
-                )
-            })?;
-        set_private_directory(directory.path())?;
-        let path = directory.path().join("request.json");
-        let request = Request {
-            version: 1,
-            expected_digest: expected_digest.to_owned(),
-            target_digest: digest(content.as_bytes()),
-            content: content.to_owned(),
-        };
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        set_private_file_options(&mut options);
-        let mut file = options.open(&path).map_err(|error| {
-            AppError::new(
-                "request_create_failed",
-                format!("cannot create request file: {error}"),
-            )
-        })?;
-        secure_created_file(&path, &file)?;
-        let bytes = serde_json::to_vec(&request).map_err(|error| {
-            AppError::new(
-                "request_create_failed",
-                format!("cannot encode helper request: {error}"),
-            )
-        })?;
-        file.write_all(&bytes)
-            .and_then(|()| file.sync_all())
-            .map_err(|error| {
-                AppError::new(
-                    "request_create_failed",
-                    format!("cannot durably write helper request: {error}"),
-                )
-            })?;
-        Ok((directory, path))
+/// Validate the protected executable both before elevation and at internal entry.
+pub fn validate_installed_application(path: &Path) -> Result<StoredHelperIdentity, AppError> {
+    if !path.is_absolute() {
+        return Err(AppError::new(
+            "invalid_helper",
+            "installed application path must be absolute",
+        ));
     }
+    inspect_installed_helper(path)
 }
 
 impl HostsAccess for SystemHosts {
@@ -145,18 +111,58 @@ impl HostsAccess for SystemHosts {
     }
 
     fn apply(&self, expected_digest: &str, content: &str) -> Result<(), AppError> {
-        let (_request_directory, request_path) = self.create_request(expected_digest, content)?;
         let current_identity = inspect_installed_helper(&self.helper_path)?;
         validate_helper_identity(self.helper_identity, current_identity)?;
-        authorize(&self.helper_path, &request_path)?;
+        let request = Request {
+            version: 1,
+            expected_digest: expected_digest.to_owned(),
+            target_digest: digest(content.as_bytes()),
+            content: content.to_owned(),
+        };
+        let mut session = self.session.lock().map_err(|_| {
+            AppError::new("session_lost", "privileged session state was interrupted")
+        })?;
+        if session.as_ref().is_some_and(|client| !client.is_alive()) {
+            *session = None;
+        }
+        if session.is_none() {
+            *session = Some(session::SessionClient::start(self.helper_path.clone())?);
+        }
+        let result = session.as_ref().unwrap().apply(request);
+        if result
+            .as_ref()
+            .is_err_and(|error| error.code == "session_lost")
+        {
+            // Do not retry a write whose response may have been lost.
+            *session = None;
+        }
+        result?;
         let actual = self.read()?;
         if digest(&actual) != digest(content.as_bytes()) {
             return Err(AppError::new(
                 "apply_readback_mismatch",
-                "helper exited but system hosts readback does not match",
+                "privileged session responded but system hosts readback does not match",
             ));
         }
         Ok(())
+    }
+}
+
+#[cfg(unix)]
+fn helper_open_error(path: &Path, error: &std::io::Error) -> AppError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        AppError::new(
+            "helper_not_installed",
+            format!(
+                "the protected application is not installed at {}; install the native package before enabling a record set",
+                path.display()
+            ),
+        )
+    } else {
+        AppError::new(
+            "unsafe_helper",
+            format!("cannot safely open installed helper: {error}"),
+        )
     }
 }
 
@@ -164,12 +170,8 @@ impl HostsAccess for SystemHosts {
 fn inspect_installed_helper(path: &Path) -> Result<StoredHelperIdentity, AppError> {
     use std::os::unix::fs::MetadataExt;
 
-    let file = hosts_core::macos_security::open_nofollow(path, false, false).map_err(|error| {
-        AppError::new(
-            "unsafe_helper",
-            format!("cannot safely open installed helper: {error}"),
-        )
-    })?;
+    let file = hosts_core::macos_security::open_nofollow(path, false, false)
+        .map_err(|error| helper_open_error(path, &error))?;
     let metadata = file.metadata().map_err(|error| {
         AppError::new(
             "unsafe_helper",
@@ -232,6 +234,33 @@ fn inspect_installed_helper(path: &Path) -> Result<StoredHelperIdentity, AppErro
     })
 }
 
+#[cfg(all(test, unix))]
+mod tests {
+    use std::{io, path::Path};
+
+    use super::helper_open_error;
+
+    #[test]
+    fn missing_helper_has_an_actionable_distinct_error() {
+        let path = Path::new("/Library/PrivilegedHelperTools/com.my-hosts.hosts-helper");
+        let error = helper_open_error(path, &io::Error::from(io::ErrorKind::NotFound));
+
+        assert_eq!(error.code, "helper_not_installed");
+        assert!(error.message.contains(path.to_str().unwrap()));
+        assert!(error.message.contains("install the native package"));
+    }
+
+    #[test]
+    fn other_open_failures_remain_security_errors() {
+        let error = helper_open_error(
+            Path::new("/protected/hosts-helper"),
+            &io::Error::from(io::ErrorKind::PermissionDenied),
+        );
+
+        assert_eq!(error.code, "unsafe_helper");
+    }
+}
+
 #[cfg(all(unix, not(target_os = "macos")))]
 fn inspect_installed_helper(path: &Path) -> Result<StoredHelperIdentity, AppError> {
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -240,12 +269,7 @@ fn inspect_installed_helper(path: &Path) -> Result<StoredHelperIdentity, AppErro
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
         .open(path)
-        .map_err(|error| {
-            AppError::new(
-                "unsafe_helper",
-                format!("cannot safely open installed helper: {error}"),
-            )
-        })?;
+        .map_err(|error| helper_open_error(path, &error))?;
     let metadata = file.metadata().map_err(|error| {
         AppError::new(
             "unsafe_helper",

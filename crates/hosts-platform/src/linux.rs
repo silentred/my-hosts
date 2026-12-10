@@ -5,8 +5,8 @@ use hosts_core::AppError;
 pub fn helper_arguments(helper: &Path, request: &Path) -> Vec<OsString> {
     vec![
         helper.as_os_str().to_owned(),
-        OsString::from("apply-hosts"),
-        OsString::from("--request"),
+        OsString::from("--privileged-session"),
+        OsString::from("--bootstrap"),
         request.as_os_str().to_owned(),
     ]
 }

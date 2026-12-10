@@ -133,6 +133,91 @@ fn initialization_failure_is_returned_as_typed_response() {
     worker.stop().unwrap();
 }
 
+#[test]
+fn service_open_failure_is_returned_as_initialization_response() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let hosts = MemoryHosts::new("127.0.0.1 localhost\n");
+    hosts.fail_read_after(0);
+
+    let worker = Worker::spawn(store, hosts);
+    let response = worker.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    assert_eq!(response.id, Worker::<MemoryHosts>::INITIALIZE_ID);
+    assert_eq!(response.result.unwrap_err().code, "hosts_read_failed");
+    assert!(response.observed.is_none());
+    worker.stop().unwrap();
+}
+
+#[test]
+fn initial_snapshot_failure_is_returned_as_initialization_response() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let hosts = MemoryHosts::new("127.0.0.1 localhost\n");
+    hosts.fail_read_after(1);
+
+    let worker = Worker::spawn(store, hosts);
+    let response = worker.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    assert_eq!(response.id, Worker::<MemoryHosts>::INITIALIZE_ID);
+    assert_eq!(response.result.unwrap_err().code, "hosts_read_failed");
+    assert!(response.observed.is_none());
+    worker.stop().unwrap();
+}
+
+#[test]
+fn empty_response_queue_and_timeout_are_distinct_from_disconnect() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let worker = Worker::spawn(store, MemoryHosts::new("127.0.0.1 localhost\n"));
+    worker.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    assert_eq!(worker.try_recv().unwrap(), None);
+    assert_eq!(
+        worker
+            .recv_timeout(Duration::from_millis(10))
+            .unwrap_err()
+            .code,
+        "worker_timeout"
+    );
+
+    worker.stop().unwrap();
+}
+
+#[test]
+fn exited_worker_reports_disconnect_and_rejects_new_requests() {
+    let worker = Worker::<MemoryHosts>::spawn_with(|| {
+        Err(AppError::new("store_open_failed", "injected failure"))
+    });
+    worker.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    assert_eq!(
+        worker
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap_err()
+            .code,
+        "worker_stopped"
+    );
+    assert_eq!(worker.try_recv().unwrap_err().code, "worker_stopped");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let send_error = loop {
+        match worker.send(Request::Refresh { id: 1 }) {
+            Ok(()) if Instant::now() < deadline => std::thread::yield_now(),
+            Ok(()) => panic!("worker request channel remained connected after thread exit"),
+            Err(error) => break error,
+        }
+    };
+    assert_eq!(send_error.code, "worker_stopped");
+    worker.stop().unwrap();
+}
+
+#[test]
+fn worker_thread_panic_is_reported_when_joined() {
+    let worker = Worker::<MemoryHosts>::spawn_with(|| panic!("injected worker panic"));
+
+    assert_eq!(worker.stop().unwrap_err().code, "worker_panicked");
+}
+
 #[derive(Clone)]
 struct BlockingHosts {
     gate: Arc<(Mutex<bool>, Condvar)>,
@@ -170,13 +255,17 @@ fn dropping_worker_only_signals_stop_and_never_waits_for_blocked_io() {
     );
     entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
 
-    let started = Instant::now();
-    drop(worker);
-    assert!(started.elapsed() < Duration::from_millis(100));
+    let (dropped_tx, dropped_rx) = mpsc::channel();
+    let dropper = std::thread::spawn(move || {
+        drop(worker);
+        dropped_tx.send(()).unwrap();
+    });
+    dropped_rx.recv_timeout(Duration::from_secs(2)).unwrap();
 
     let (lock, ready) = &*gate;
     *lock.lock().unwrap() = true;
     ready.notify_all();
+    dropper.join().unwrap();
 }
 
 #[test]
@@ -206,6 +295,24 @@ fn worker_serializes_requests_and_echoes_request_ids() {
     assert_eq!(first.result.unwrap().config.revision, 0);
     assert_eq!(second.id, 42);
     assert_eq!(second.result.unwrap().config.revision, 1);
+    worker.stop().unwrap();
+}
+
+#[test]
+fn refresh_failure_preserves_the_request_id_and_has_no_observed_snapshot() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let hosts = MemoryHosts::new("127.0.0.1 localhost\n");
+    let worker = Worker::spawn(store, hosts.clone());
+    worker.recv_timeout(Duration::from_secs(2)).unwrap();
+    hosts.fail_read_after(0);
+
+    worker.send(Request::Refresh { id: 73 }).unwrap();
+    let response = worker.recv_timeout(Duration::from_secs(2)).unwrap();
+
+    assert_eq!(response.id, 73);
+    assert_eq!(response.result.unwrap_err().code, "hosts_read_failed");
+    assert!(response.observed.is_none());
     worker.stop().unwrap();
 }
 

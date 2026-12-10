@@ -175,6 +175,19 @@ pub fn helper_exit_code(code: &str) -> u8 {
         "unsafe_lock" => 38,
         "unsafe_backup" => 39,
         "invalid_arguments" => 40,
+        "invalid_bootstrap" => 42,
+        "not_elevated" => 43,
+        "invalid_installation" => 44,
+        "unsafe_helper" => 45,
+        "helper_changed" => 46,
+        "helper_not_installed" => 47,
+        "random_failed" => 48,
+        "session_auth_failed" => 49,
+        "session_timeout" => 50,
+        "elevation_check_failed" => 51,
+        "session_protocol_error" => 52,
+        "session_frame_too_large" => 53,
+        "session_io_failed" => 54,
         _ => 41,
     }
 }
@@ -214,6 +227,34 @@ pub fn helper_error_from_exit_code(exit_code: u32) -> AppError {
         38 => ("unsafe_lock", "helper rejected an unsafe replacement lock"),
         39 => ("unsafe_backup", "helper rejected an unsafe recovery backup"),
         40 => ("invalid_arguments", "helper rejected its command arguments"),
+        42 => ("invalid_bootstrap", "helper rejected the session bootstrap"),
+        43 => ("not_elevated", "helper process is not elevated"),
+        44 => (
+            "invalid_installation",
+            "application installation is invalid",
+        ),
+        45 => ("unsafe_helper", "application executable is not protected"),
+        46 => ("helper_changed", "application executable identity changed"),
+        47 => (
+            "helper_not_installed",
+            "protected application is not installed",
+        ),
+        48 => ("random_failed", "secure random generation failed"),
+        49 => (
+            "session_auth_failed",
+            "privileged session authentication failed",
+        ),
+        50 => ("session_timeout", "privileged session timed out"),
+        51 => ("elevation_check_failed", "process elevation check failed"),
+        52 => (
+            "session_protocol_error",
+            "privileged session protocol failed",
+        ),
+        53 => (
+            "session_frame_too_large",
+            "privileged session frame is too large",
+        ),
+        54 => ("session_io_failed", "privileged session I/O failed"),
         _ => ("helper_failed", "privileged hosts helper failed"),
     };
     AppError::new(code, format!("{message} (exit status {exit_code})"))
@@ -241,6 +282,15 @@ pub fn try_helper_error_from_output(output: &[u8]) -> Option<AppError> {
 }
 
 pub fn read_request(path: &Path) -> Result<Request, AppError> {
+    let bytes = read_private_bytes(path)?;
+    let request: Request = serde_json::from_slice(&bytes).map_err(|error| {
+        AppError::new("invalid_request", format!("invalid request JSON: {error}"))
+    })?;
+    validate_request(&request)?;
+    Ok(request)
+}
+
+pub(crate) fn read_private_bytes(path: &Path) -> Result<Vec<u8>, AppError> {
     if !path.is_absolute() {
         return Err(AppError::new(
             "invalid_request_path",
@@ -265,11 +315,7 @@ pub fn read_request(path: &Path) -> Result<Request, AppError> {
         ));
     }
 
-    let request: Request = serde_json::from_slice(&bytes).map_err(|error| {
-        AppError::new("invalid_request", format!("invalid request JSON: {error}"))
-    })?;
-    validate_request(&request)?;
-    Ok(request)
+    Ok(bytes)
 }
 
 pub(crate) fn validate_request(request: &Request) -> Result<(), AppError> {

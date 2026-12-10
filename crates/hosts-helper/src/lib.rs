@@ -1,11 +1,24 @@
 pub mod protocol;
 pub mod replace;
+pub mod session;
 #[cfg(windows)]
 pub mod windows_security;
 
-use std::path::PathBuf;
+use std::{path::PathBuf, process::ExitCode};
 
 use hosts_core::AppError;
+
+pub fn report_error(error: &AppError) -> ExitCode {
+    let report = protocol::HelperResult {
+        code: error.code.clone(),
+        message: error.message.clone(),
+    };
+    match serde_json::to_string(&report) {
+        Ok(encoded) => eprintln!("{encoded}"),
+        Err(_) => eprintln!(r#"{{"code":"helper_failed","message":"cannot encode helper error"}}"#),
+    }
+    ExitCode::from(protocol::helper_exit_code(&error.code))
+}
 
 pub fn production_hosts_path() -> Result<PathBuf, AppError> {
     #[cfg(target_os = "windows")]

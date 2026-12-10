@@ -36,7 +36,7 @@ pub(crate) fn app_data_dir() -> io::Result<PathBuf> {
     app_data_dir_for(Platform::current()?, &env::vars_os().collect())
 }
 
-pub(crate) fn installed_helper_path() -> io::Result<PathBuf> {
+pub(crate) fn installed_application_path() -> io::Result<PathBuf> {
     helper_path_for(Platform::current()?, &env::vars_os().collect())
 }
 
@@ -64,11 +64,11 @@ fn app_data_dir_for(platform: Platform, vars: &HashMap<OsString, OsString>) -> i
 fn helper_path_for(platform: Platform, vars: &HashMap<OsString, OsString>) -> io::Result<PathBuf> {
     match platform {
         Platform::Macos => Ok(PathBuf::from(
-            "/Library/PrivilegedHelperTools/com.my-hosts.hosts-helper",
+            "/Library/Application Support/My Hosts/My Hosts.app/Contents/MacOS/my-hosts",
         )),
-        Platform::Linux => Ok(PathBuf::from("/usr/libexec/my-hosts/hosts-helper")),
+        Platform::Linux => Ok(PathBuf::from("/usr/bin/my-hosts")),
         Platform::Windows => required_absolute(vars, "ProgramFiles", platform)
-            .map(|root| root.join("My Hosts/hosts-helper.exe")),
+            .map(|root| root.join("My Hosts/my-hosts.exe")),
     }
 }
 
@@ -185,14 +185,16 @@ mod tests {
     }
 
     #[test]
-    fn helper_paths_are_fixed_install_locations() {
+    fn privileged_mode_uses_the_protected_main_executable() {
         assert_eq!(
             helper_path_for(Platform::Macos, &HashMap::new()).unwrap(),
-            PathBuf::from("/Library/PrivilegedHelperTools/com.my-hosts.hosts-helper")
+            PathBuf::from(
+                "/Library/Application Support/My Hosts/My Hosts.app/Contents/MacOS/my-hosts"
+            )
         );
         assert_eq!(
             helper_path_for(Platform::Linux, &HashMap::new()).unwrap(),
-            PathBuf::from("/usr/libexec/my-hosts/hosts-helper")
+            PathBuf::from("/usr/bin/my-hosts")
         );
         assert_eq!(
             helper_path_for(
@@ -200,7 +202,7 @@ mod tests {
                 &vars(&[("ProgramFiles", r"C:\Program Files")]),
             )
             .unwrap(),
-            PathBuf::from(r"C:\Program Files").join("My Hosts/hosts-helper.exe")
+            PathBuf::from(r"C:\Program Files").join("My Hosts/my-hosts.exe")
         );
         assert!(helper_path_for(Platform::Windows, &HashMap::new()).is_err());
     }

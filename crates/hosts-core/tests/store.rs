@@ -4,7 +4,7 @@ use hosts_core::{Config, Pending, RecordSet, Store, digest};
 
 fn config(id: &str, content: &str) -> Config {
     Config {
-        version: 1,
+        version: 2,
         revision: 7,
         sets: vec![RecordSet {
             id: id.to_owned(),
@@ -25,7 +25,8 @@ fn initialize_preserves_original_hosts_and_loads_config() {
         .initialize(b"# local\r\n127.0.0.1 localhost\r\n")
         .unwrap();
 
-    assert_eq!(config.sets[0].name, "Local");
+    assert_eq!(config.sets[0].name, "本机配置");
+    assert_eq!(config.version, 2);
     assert!(config.sets[0].enabled);
     assert_eq!(
         std::fs::read(temp.path().join("original-hosts")).unwrap(),
@@ -35,6 +36,80 @@ fn initialize_preserves_original_hosts_and_loads_config() {
         store.load().unwrap().unwrap().sets[0].content,
         config.sets[0].content
     );
+}
+
+#[test]
+fn load_migrates_only_the_legacy_builtin_local_name() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(
+        temp.path().join("config.json"),
+        br#"{"version":1,"revision":0,"sets":[{"id":"local","name":"Local","content":"","enabled":true},{"id":"set-1","name":"Local","content":"","enabled":false}],"appliedDigest":"digest"}"#,
+    )
+    .unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+
+    let config = store.load().unwrap().unwrap();
+
+    assert_eq!(config.sets[0].name, "本机配置");
+    assert_eq!(config.sets[1].name, "Local");
+    assert_eq!(config.version, 2);
+}
+
+#[test]
+fn load_preserves_a_user_renamed_builtin_set() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(
+        temp.path().join("config.json"),
+        r#"{"version":1,"revision":0,"sets":[{"id":"local","name":"工作站","content":"","enabled":true}],"appliedDigest":"digest"}"#.as_bytes(),
+    )
+    .unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+
+    assert_eq!(store.load().unwrap().unwrap().sets[0].name, "工作站");
+}
+
+#[test]
+fn load_pending_migrates_legacy_builtin_names_on_both_sides() {
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    let mut before = config("local", "127.0.0.1 before.test\n");
+    before.version = 1;
+    before.sets[0].name = "Local".to_owned();
+    let mut candidate = before.clone();
+    candidate.revision += 1;
+    let pending = Pending {
+        before,
+        candidate,
+        before_digest: digest(b"before"),
+        target_digest: digest(b"target"),
+        target_content: "127.0.0.2 target.test\n".to_owned(),
+    };
+    fs::write(
+        temp.path().join("pending.json"),
+        serde_json::to_vec(&pending).unwrap(),
+    )
+    .unwrap();
+
+    let migrated = store.load_pending().unwrap().unwrap();
+
+    assert_eq!(migrated.before.sets[0].name, "本机配置");
+    assert_eq!(migrated.candidate.sets[0].name, "本机配置");
+    assert_eq!(migrated.before.version, 2);
+    assert_eq!(migrated.candidate.version, 2);
+}
+
+#[test]
+fn version_two_preserves_an_intentional_local_name() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut current = config("local", "127.0.0.1 localhost\n");
+    current.sets[0].name = "Local".to_owned();
+    let store = Store::open(temp.path().to_path_buf()).unwrap();
+    store.save(&current).unwrap();
+
+    let loaded = store.load().unwrap().unwrap();
+
+    assert_eq!(loaded.version, 2);
+    assert_eq!(loaded.sets[0].name, "Local");
 }
 
 #[test]
@@ -75,7 +150,7 @@ fn load_rejects_unknown_config_version() {
     let temp = tempfile::tempdir().unwrap();
     fs::write(
         temp.path().join("config.json"),
-        br#"{"version":2,"revision":0,"sets":[],"appliedDigest":""}"#,
+        br#"{"version":3,"revision":0,"sets":[],"appliedDigest":""}"#,
     )
     .unwrap();
     let store = Store::open(temp.path().to_path_buf()).unwrap();
@@ -220,7 +295,7 @@ fn load_pending_rejects_unsupported_nested_config_without_rewriting_it() {
     let store = Store::open(temp.path().to_path_buf()).unwrap();
     let path = temp.path().join("pending.json");
     let unsupported = br#"{
-  "before": {"version": 2, "revision": 0, "sets": [], "appliedDigest": ""},
+  "before": {"version": 3, "revision": 0, "sets": [], "appliedDigest": ""},
   "candidate": {"version": 1, "revision": 1, "sets": [], "appliedDigest": ""},
   "beforeDigest": "before",
   "targetDigest": "target",

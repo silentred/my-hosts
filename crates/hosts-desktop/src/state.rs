@@ -1,6 +1,12 @@
 use hosts_core::AppError;
 use hosts_ui::{Selection, Session};
 
+pub(crate) fn can_save(session: &Session, show_import_recovery: bool) -> bool {
+    !show_import_recovery
+        && !session.is_busy()
+        && matches!(session.selection(), Selection::RecordSet(id) if session.is_dirty(id))
+}
+
 pub(crate) fn select_projection(
     session: &mut Session,
     show_import_recovery: &mut bool,
@@ -65,6 +71,32 @@ mod tests {
     }
 
     #[test]
+    fn save_requires_changed_content_in_an_idle_editable_document() {
+        let mut initial = snapshot();
+        initial.config.sets[0].content.clear();
+        let mut session = Session::new(initial);
+        assert!(!super::can_save(&session, false));
+        session.select(Selection::RecordSet("a".into())).unwrap();
+        // A newly created empty set is already persisted and has no draft.
+        assert!(!super::can_save(&session, false));
+        session.edit("127.0.0.1 test.local\n".into()).unwrap();
+        assert!(super::can_save(&session, false));
+        assert!(!super::can_save(&session, true));
+        let command = session.begin_save().unwrap();
+        assert!(matches!(command.change, hosts_core::Change::Save { .. }));
+        assert!(!super::can_save(&session, false));
+        let request = session.active_request_id().unwrap();
+        let mut saved = session.snapshot().clone();
+        saved.config.sets[0].content = "127.0.0.1 test.local\n".into();
+        session.complete(request, Ok(saved), None);
+        assert!(!super::can_save(&session, false));
+        session.edit("changed".into()).unwrap();
+        assert!(super::can_save(&session, false));
+        session.edit("127.0.0.1 test.local\n".into()).unwrap();
+        assert!(!super::can_save(&session, false));
+    }
+
+    #[test]
     fn rejected_dirty_selection_keeps_import_preview_atomic_through_cancel() {
         let mut session = Session::new(snapshot());
         session.select(Selection::RecordSet("a".into())).unwrap();
@@ -98,7 +130,11 @@ mod tests {
                 .unwrap();
         }
 
-        let shown = document(&session, show_import_recovery);
+        let shown = document(
+            &session,
+            show_import_recovery,
+            crate::language::Language::Chinese,
+        );
         assert_eq!(shown.key, DocumentKey::ImportRecovery);
         assert!(shown.readonly);
         assert_eq!(session.draft("a"), Some("127.0.0.1 dirty.test\n"));

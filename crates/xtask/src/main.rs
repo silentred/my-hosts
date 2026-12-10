@@ -1,8 +1,8 @@
 use std::{
     env, fs,
-    io::{self, Read, Seek, SeekFrom},
+    io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    process::{Command, ExitCode},
+    process::ExitCode,
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -16,7 +16,6 @@ const TARGET_TRIPLES: [&str; 6] = [
 ];
 
 static NEXT_STAGE: AtomicU64 = AtomicU64::new(0);
-static NEXT_PUBLISH: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Architecture {
@@ -72,19 +71,10 @@ impl Target {
     fn triple(self) -> &'static str {
         self.triple
     }
-
-    fn executable(self, name: &str) -> String {
-        if self.platform == Platform::Windows {
-            format!("{name}.exe")
-        } else {
-            name.to_owned()
-        }
-    }
 }
 
 #[derive(Debug, Eq, PartialEq)]
 enum Task {
-    Helper { target: Target, release: bool },
     Stage(StageOptions),
 }
 
@@ -92,7 +82,6 @@ enum Task {
 struct StageOptions {
     target: Target,
     desktop: PathBuf,
-    helper: PathBuf,
     output: PathBuf,
     version: String,
     linux_depends: Option<String>,
@@ -115,7 +104,6 @@ fn run() -> Result<(), String> {
         .and_then(Path::parent)
         .ok_or_else(|| "cannot resolve repository root".to_owned())?;
     match task {
-        Task::Helper { target, release } => build_helper(repository, &target, release),
         Task::Stage(options) => {
             let license = repository.join("packaging/third-party/gpui-kit/LICENSE-APACHE");
             stage_payload(&options, &license)?;
@@ -138,39 +126,14 @@ where
         return Err(usage());
     };
     match command {
-        "helper" => parse_helper_args(&arguments[1..]),
         "stage" => parse_stage_args(&arguments[1..]),
         _ => Err(usage()),
     }
 }
 
-fn parse_helper_args(arguments: &[String]) -> Result<Task, String> {
-    let mut target = None;
-    let mut release = false;
-    let mut index = 0;
-    while index < arguments.len() {
-        match arguments[index].as_str() {
-            "--target" if target.is_none() => {
-                index += 1;
-                target = Some(Target::parse(
-                    arguments.get(index).ok_or_else(usage)?.as_str(),
-                )?);
-            }
-            "--release" if !release => release = true,
-            _ => return Err(usage()),
-        }
-        index += 1;
-    }
-    Ok(Task::Helper {
-        target: target.ok_or_else(usage)?,
-        release,
-    })
-}
-
 fn parse_stage_args(arguments: &[String]) -> Result<Task, String> {
     let mut target = None;
     let mut desktop = None;
-    let mut helper = None;
     let mut output = None;
     let mut version = None;
     let mut linux_depends = None;
@@ -179,10 +142,9 @@ fn parse_stage_args(arguments: &[String]) -> Result<Task, String> {
         let slot = match arguments[index].as_str() {
             "--target" if target.is_none() => 0,
             "--desktop" if desktop.is_none() => 1,
-            "--helper" if helper.is_none() => 2,
-            "--out" if output.is_none() => 3,
-            "--version" if version.is_none() => 4,
-            "--linux-depends" if linux_depends.is_none() => 5,
+            "--out" if output.is_none() => 2,
+            "--version" if version.is_none() => 3,
+            "--linux-depends" if linux_depends.is_none() => 4,
             _ => return Err(usage()),
         };
         index += 1;
@@ -190,10 +152,9 @@ fn parse_stage_args(arguments: &[String]) -> Result<Task, String> {
         match slot {
             0 => target = Some(Target::parse(&value)?),
             1 => desktop = Some(PathBuf::from(value)),
-            2 => helper = Some(PathBuf::from(value)),
-            3 => output = Some(PathBuf::from(value)),
-            4 => version = Some(value),
-            5 => linux_depends = Some(value),
+            2 => output = Some(PathBuf::from(value)),
+            3 => version = Some(value),
+            4 => linux_depends = Some(value),
             _ => unreachable!(),
         }
         index += 1;
@@ -201,95 +162,16 @@ fn parse_stage_args(arguments: &[String]) -> Result<Task, String> {
     Ok(Task::Stage(StageOptions {
         target: target.ok_or_else(usage)?,
         desktop: desktop.ok_or_else(usage)?,
-        helper: helper.ok_or_else(usage)?,
         output: output.ok_or_else(usage)?,
         version: version.ok_or_else(usage)?,
         linux_depends,
     }))
 }
 
-fn build_helper(repository: &Path, target: &Target, release: bool) -> Result<(), String> {
-    build_helper_with(repository, target, release, |cargo| {
-        let status = cargo
-            .status()
-            .map_err(|error| format!("cannot launch cargo: {error}"))?;
-        if !status.success() {
-            return Err(format!("helper build failed with {status}"));
-        }
-        Ok(())
-    })
-}
-
-fn build_helper_with<F>(
-    repository: &Path,
-    target: &Target,
-    release: bool,
-    launch: F,
-) -> Result<(), String>
-where
-    F: FnOnce(&mut Command) -> Result<(), String>,
-{
-    let executable = target.executable("hosts-helper");
-    let destination = repository
-        .join("dist/bin")
-        .join(target.triple())
-        .join(executable);
-    if path_entry_exists(&destination)? {
-        return Err(format!(
-            "helper destination {} already exists",
-            destination.display()
-        ));
-    }
-
-    let manifest = repository.join("crates/hosts-helper/Cargo.toml");
-    let mut cargo = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-    cargo
-        .current_dir(repository)
-        .arg("build")
-        .arg("--locked")
-        .arg("--manifest-path")
-        .arg(&manifest)
-        .arg("--target")
-        .arg(target.triple());
-    if release {
-        cargo.arg("--release");
-    }
-    launch(&mut cargo)?;
-
-    let target_directory = env::var_os("CARGO_TARGET_DIR").map(PathBuf::from);
-    let source = helper_artifact_path(repository, target, release, target_directory.as_deref());
-    validate_artifact(&source, "helper", target)?;
-    copy_artifact(&source, &destination)?;
-    println!("{}", destination.display());
-    Ok(())
-}
-
-fn helper_artifact_path(
-    repository: &Path,
-    target: &Target,
-    release: bool,
-    target_directory: Option<&Path>,
-) -> PathBuf {
-    let base = match target_directory {
-        Some(path) if path.is_absolute() => path.to_owned(),
-        Some(path) => repository.join(path),
-        None => repository.join("crates/hosts-helper/target"),
-    };
-    base.join(target.triple())
-        .join(if release { "release" } else { "debug" })
-        .join(target.executable("hosts-helper"))
-}
-
 fn stage_payload(options: &StageOptions, license: &Path) -> Result<(), String> {
     validate_version(&options.version)?;
     validate_artifact(&options.desktop, "desktop", &options.target)?;
-    validate_artifact(&options.helper, "helper", &options.target)?;
     validate_plain_file(license, "gpui-kit Apache license")?;
-    if fs::canonicalize(&options.desktop).map_err(|error| error.to_string())?
-        == fs::canonicalize(&options.helper).map_err(|error| error.to_string())?
-    {
-        return Err("desktop and helper artifacts must be different files".to_owned());
-    }
     if options.output.exists() {
         return Err(format!(
             "stage output {} already exists; refuse to mix payloads",
@@ -335,13 +217,8 @@ fn stage_payload(options: &StageOptions, license: &Path) -> Result<(), String> {
 }
 
 fn stage_macos(options: &StageOptions, license: &Path, root: &Path) -> Result<(), String> {
-    let contents = root.join("root/Applications/My Hosts.app/Contents");
+    let contents = root.join("root/Library/Application Support/My Hosts/My Hosts.app/Contents");
     copy_with_mode(&options.desktop, &contents.join("MacOS/my-hosts"), 0o755)?;
-    copy_with_mode(
-        &options.helper,
-        &root.join("root/Library/PrivilegedHelperTools/com.my-hosts.hosts-helper"),
-        0o755,
-    )?;
     copy_with_mode(
         license,
         &contents.join("Resources/THIRD_PARTY_LICENSES/gpui-kit-Apache-2.0.txt"),
@@ -351,16 +228,33 @@ fn stage_macos(options: &StageOptions, license: &Path, root: &Path) -> Result<()
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>my-hosts</string><key>CFBundleIdentifier</key><string>com.my-hosts.desktop</string><key>CFBundleName</key><string>My Hosts</string><key>CFBundleShortVersionString</key><string>{}</string><key>CFBundleVersion</key><string>{}</string></dict></plist>\n",
         options.version, options.version
     );
-    write_with_mode(&contents.join("Info.plist"), plist.as_bytes(), 0o644)
+    write_with_mode(&contents.join("Info.plist"), plist.as_bytes(), 0o644)?;
+    let launch_entry = root.join("root/Applications/My Hosts.app");
+    fs::create_dir_all(
+        launch_entry
+            .parent()
+            .expect("macOS launch entry has a parent"),
+    )
+    .map_err(|error| format!("cannot create macOS Applications directory: {error}"))?;
+    create_relative_symlink(
+        Path::new("../Library/Application Support/My Hosts/My Hosts.app"),
+        &launch_entry,
+    )
+}
+
+#[cfg(unix)]
+fn create_relative_symlink(target: &Path, link: &Path) -> Result<(), String> {
+    std::os::unix::fs::symlink(target, link)
+        .map_err(|error| format!("cannot create symlink {}: {error}", link.display()))
+}
+
+#[cfg(not(unix))]
+fn create_relative_symlink(_target: &Path, _link: &Path) -> Result<(), String> {
+    Err("macOS staging requires a Unix host to create its launch symlink".to_owned())
 }
 
 fn stage_linux(options: &StageOptions, license: &Path, root: &Path) -> Result<(), String> {
     copy_with_mode(&options.desktop, &root.join("usr/bin/my-hosts"), 0o755)?;
-    copy_with_mode(
-        &options.helper,
-        &root.join("usr/libexec/my-hosts/hosts-helper"),
-        0o755,
-    )?;
     copy_with_mode(
         license,
         &root.join("usr/share/doc/my-hosts/third-party/gpui-kit-Apache-2.0.txt"),
@@ -381,11 +275,6 @@ fn stage_linux(options: &StageOptions, license: &Path, root: &Path) -> Result<()
 fn stage_windows(options: &StageOptions, license: &Path, root: &Path) -> Result<(), String> {
     let application = root.join("My Hosts");
     copy_with_mode(&options.desktop, &application.join("my-hosts.exe"), 0o755)?;
-    copy_with_mode(
-        &options.helper,
-        &application.join("hosts-helper.exe"),
-        0o755,
-    )?;
     copy_with_mode(
         license,
         &application.join("THIRD_PARTY_LICENSES/gpui-kit-Apache-2.0.txt"),
@@ -500,115 +389,6 @@ fn inspect_binary(path: &Path) -> Result<(Platform, Architecture), String> {
     Err("unrecognized executable format".to_owned())
 }
 
-fn copy_artifact(source: &Path, destination: &Path) -> Result<(), String> {
-    publish_artifact_with(source, destination, |temporary| {
-        preserve_executable_mode(source, temporary)
-    })
-}
-
-fn publish_artifact_with<F>(source: &Path, destination: &Path, finalize: F) -> Result<(), String>
-where
-    F: FnOnce(&Path) -> Result<(), String>,
-{
-    let parent = destination
-        .parent()
-        .ok_or_else(|| "helper destination has no parent".to_owned())?;
-    fs::create_dir_all(parent)
-        .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
-
-    let temporary = parent.join(format!(
-        ".hosts-helper.tmp-{}-{}",
-        std::process::id(),
-        NEXT_PUBLISH.fetch_add(1, Ordering::Relaxed)
-    ));
-    publish_artifact_to_temporary(source, destination, &temporary, finalize)
-}
-
-fn publish_artifact_to_temporary<F>(
-    source: &Path,
-    destination: &Path,
-    temporary: &Path,
-    finalize: F,
-) -> Result<(), String>
-where
-    F: FnOnce(&Path) -> Result<(), String>,
-{
-    if path_entry_exists(destination)? {
-        return Err(format!(
-            "helper destination {} already exists",
-            destination.display()
-        ));
-    }
-    let parent = destination
-        .parent()
-        .ok_or_else(|| "helper destination has no parent".to_owned())?;
-    if temporary.parent() != Some(parent) {
-        return Err("helper temporary file must be a destination sibling".to_owned());
-    }
-    fs::create_dir_all(parent)
-        .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
-
-    let mut owns_temporary = false;
-    let copied = (|| {
-        let mut output = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(temporary)
-            .map_err(|error| format!("cannot create {}: {error}", temporary.display()))?;
-        owns_temporary = true;
-        let mut input = fs::File::open(source)
-            .map_err(|error| format!("cannot open helper {}: {error}", source.display()))?;
-        io::copy(&mut input, &mut output).map_err(|error| {
-            format!(
-                "cannot copy helper from {} to {}: {error}",
-                source.display(),
-                temporary.display()
-            )
-        })?;
-        output
-            .sync_all()
-            .map_err(|error| format!("cannot flush {}: {error}", temporary.display()))?;
-        drop(output);
-        finalize(temporary)
-    })();
-    if let Err(error) = copied {
-        if owns_temporary {
-            let _ = fs::remove_file(temporary);
-        }
-        return Err(error);
-    }
-    if path_entry_exists(destination)? {
-        let _ = fs::remove_file(temporary);
-        return Err(format!(
-            "helper destination {} appeared during publish",
-            destination.display()
-        ));
-    }
-    if let Err(error) = fs::hard_link(temporary, destination) {
-        let _ = fs::remove_file(temporary);
-        return Err(format!(
-            "cannot atomically publish helper to {}: {error}",
-            destination.display()
-        ));
-    }
-    if let Err(error) = fs::remove_file(temporary) {
-        let _ = fs::remove_file(destination);
-        return Err(format!(
-            "cannot clean temporary helper {}: {error}",
-            temporary.display()
-        ));
-    }
-    Ok(())
-}
-
-fn path_entry_exists(path: &Path) -> Result<bool, String> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(format!("cannot inspect {}: {error}", path.display())),
-    }
-}
-
 fn copy_with_mode(source: &Path, destination: &Path, mode: u32) -> Result<(), String> {
     let parent = destination
         .parent()
@@ -648,29 +428,14 @@ fn set_mode(_path: &Path, _mode: u32) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(unix)]
-fn preserve_executable_mode(source: &Path, destination: &Path) -> Result<(), String> {
-    let permissions = fs::metadata(source)
-        .map_err(|error| format!("cannot inspect {}: {error}", source.display()))?
-        .permissions();
-    fs::set_permissions(destination, permissions)
-        .map_err(|error| format!("cannot set {} permissions: {error}", destination.display()))
-}
-
-#[cfg(not(unix))]
-fn preserve_executable_mode(_source: &Path, _destination: &Path) -> Result<(), String> {
-    Ok(())
-}
-
 fn usage() -> String {
-    "usage:\n  cargo run --manifest-path crates/xtask/Cargo.toml -- helper --target <triple> [--release]\n  cargo run --manifest-path crates/xtask/Cargo.toml -- stage --target <triple> --desktop <path> --helper <path> --out <new-directory> --version <version> [--linux-depends <native-control-value>]".to_owned()
+    "usage:\n  cargo run --manifest-path crates/xtask/Cargo.toml -- stage --target <triple> --desktop <path> --out <new-directory> --version <version> [--linux-depends <native-control-value>]".to_owned()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::{
-        cell::Cell,
         fs,
         path::{Path, PathBuf},
         sync::atomic::{AtomicU64, Ordering},
@@ -729,10 +494,10 @@ mod tests {
 
     #[test]
     fn argument_parser_rejects_missing_duplicate_and_unknown_values() {
-        assert!(parse_args_from(["helper", "--target"]).is_err());
+        assert!(parse_args_from(["stage", "--target"]).is_err());
         assert!(
             parse_args_from([
-                "helper",
+                "stage",
                 "--target",
                 "aarch64-apple-darwin",
                 "--target",
@@ -745,26 +510,12 @@ mod tests {
     }
 
     #[test]
-    fn helper_artifact_path_honors_custom_target_directory() {
-        let repository = Path::new("/work/my-hosts");
-        let custom = Path::new("/cache/cargo-target");
-        let target = Target::parse("aarch64-pc-windows-msvc").unwrap();
-
-        assert_eq!(
-            helper_artifact_path(repository, &target, true, Some(custom)),
-            custom.join("aarch64-pc-windows-msvc/release/hosts-helper.exe")
-        );
-    }
-
-    #[test]
     fn stage_rejects_missing_desktop_without_creating_output() {
         let fixture = Fixture::new("missing-desktop");
-        let helper = fixture.write("hosts-helper", &macho(Architecture::Arm64));
         let output = fixture.path("stage");
         let options = stage_options(
             "aarch64-apple-darwin",
             fixture.path("missing"),
-            helper,
             output.clone(),
         );
 
@@ -778,9 +529,8 @@ mod tests {
     fn stage_rejects_wrong_architecture_without_creating_output() {
         let fixture = Fixture::new("wrong-architecture");
         let desktop = fixture.write("my-hosts", &macho(Architecture::X86_64));
-        let helper = fixture.write("hosts-helper", &macho(Architecture::Arm64));
         let output = fixture.path("stage");
-        let options = stage_options("aarch64-apple-darwin", desktop, helper, output.clone());
+        let options = stage_options("aarch64-apple-darwin", desktop, output.clone());
 
         let error = stage_payload(&options, &license_fixture(&fixture)).unwrap_err();
 
@@ -788,33 +538,34 @@ mod tests {
         assert!(!output.exists());
     }
 
+    #[cfg(unix)]
     #[test]
-    fn macos_stage_contains_desktop_helper_metadata_and_license() {
+    fn macos_stage_contains_one_product_executable_metadata_and_license() {
         let fixture = Fixture::new("macos-stage");
         let desktop = fixture.write("my-hosts", &macho(Architecture::Arm64));
-        let helper = fixture.write("hosts-helper", &macho(Architecture::Arm64));
         let output = fixture.path("stage");
-        let options = stage_options("aarch64-apple-darwin", desktop, helper, output.clone());
+        let options = stage_options("aarch64-apple-darwin", desktop, output.clone());
 
         stage_payload(&options, &license_fixture(&fixture)).unwrap();
 
         assert!(
             output
-                .join("root/Applications/My Hosts.app/Contents/MacOS/my-hosts")
+                .join(
+                    "root/Library/Application Support/My Hosts/My Hosts.app/Contents/MacOS/my-hosts"
+                )
                 .is_file()
         );
         assert!(
             output
-                .join("root/Applications/My Hosts.app/Contents/Info.plist")
-                .is_file()
-        );
-        assert!(
-            output
-                .join("root/Library/PrivilegedHelperTools/com.my-hosts.hosts-helper")
+                .join("root/Library/Application Support/My Hosts/My Hosts.app/Contents/Info.plist")
                 .is_file()
         );
         assert_eq!(
-            fs::read_to_string(output.join("root/Applications/My Hosts.app/Contents/Resources/THIRD_PARTY_LICENSES/gpui-kit-Apache-2.0.txt")).unwrap(),
+            fs::read_link(output.join("root/Applications/My Hosts.app")).unwrap(),
+            Path::new("../Library/Application Support/My Hosts/My Hosts.app")
+        );
+        assert_eq!(
+            fs::read_to_string(output.join("root/Library/Application Support/My Hosts/My Hosts.app/Contents/Resources/THIRD_PARTY_LICENSES/gpui-kit-Apache-2.0.txt")).unwrap(),
             "verified apache license\n"
         );
     }
@@ -823,9 +574,8 @@ mod tests {
     fn linux_stage_requires_native_dependency_metadata() {
         let fixture = Fixture::new("linux-depends");
         let desktop = fixture.write("my-hosts", &elf(Architecture::X86_64));
-        let helper = fixture.write("hosts-helper", &elf(Architecture::X86_64));
         let output = fixture.path("stage");
-        let options = stage_options("x86_64-unknown-linux-gnu", desktop, helper, output.clone());
+        let options = stage_options("x86_64-unknown-linux-gnu", desktop, output.clone());
 
         let error = stage_payload(&options, &license_fixture(&fixture)).unwrap_err();
 
@@ -837,17 +587,35 @@ mod tests {
     }
 
     #[test]
-    fn windows_stage_uses_windows_names_and_rejects_existing_output() {
+    fn linux_stage_contains_one_product_executable() {
+        let fixture = Fixture::new("linux-stage");
+        let desktop = fixture.write("my-hosts", &elf(Architecture::Arm64));
+        let output = fixture.path("stage");
+        let mut options = stage_options("aarch64-unknown-linux-gnu", desktop, output.clone());
+        options.linux_depends = Some("libc6 (>= 2.39)".to_owned());
+
+        stage_payload(&options, &license_fixture(&fixture)).unwrap();
+
+        assert!(output.join("usr/bin/my-hosts").is_file());
+        assert!(!output.join("usr/libexec/my-hosts").exists());
+        assert!(
+            output
+                .join("usr/share/doc/my-hosts/third-party/gpui-kit-Apache-2.0.txt")
+                .is_file()
+        );
+    }
+
+    #[test]
+    fn windows_stage_contains_one_product_executable_and_rejects_existing_output() {
         let fixture = Fixture::new("windows-stage");
         let desktop = fixture.write("my-hosts.exe", &pe(Architecture::X86_64));
-        let helper = fixture.write("hosts-helper.exe", &pe(Architecture::X86_64));
         let output = fixture.path("stage");
-        let options = stage_options("x86_64-pc-windows-msvc", desktop, helper, output.clone());
+        let options = stage_options("x86_64-pc-windows-msvc", desktop, output.clone());
         let license = license_fixture(&fixture);
 
         stage_payload(&options, &license).unwrap();
         assert!(output.join("My Hosts/my-hosts.exe").is_file());
-        assert!(output.join("My Hosts/hosts-helper.exe").is_file());
+        assert!(!output.join("My Hosts/hosts-helper.exe").exists());
         assert!(
             output
                 .join("My Hosts/THIRD_PARTY_LICENSES/gpui-kit-Apache-2.0.txt")
@@ -873,85 +641,10 @@ mod tests {
         assert!(inspect_binary(&bad_pe).is_err());
     }
 
-    #[test]
-    fn helper_publish_rejects_preexisting_destination_without_overwriting_it() {
-        let fixture = Fixture::new("publish-existing");
-        let source = fixture.write("source-helper", b"new helper");
-        let destination = fixture.write("published-helper", b"existing helper");
-
-        let error = publish_artifact_with(&source, &destination, |_| Ok(())).unwrap_err();
-
-        assert!(error.contains("already exists"));
-        assert_eq!(fs::read(destination).unwrap(), b"existing helper");
-    }
-
-    #[test]
-    fn helper_publish_cleans_temporary_file_after_postcopy_failure() {
-        let fixture = Fixture::new("publish-cleanup");
-        let source = fixture.write("source-helper", b"helper payload");
-        let output = fixture.path("output");
-        let destination = output.join("hosts-helper");
-
-        let error = publish_artifact_with(&source, &destination, |_| {
-            Err("injected post-copy failure".to_owned())
-        })
-        .unwrap_err();
-
-        assert_eq!(error, "injected post-copy failure");
-        assert!(!destination.exists());
-        assert_eq!(fs::read_dir(output).unwrap().count(), 0);
-    }
-
-    #[test]
-    fn helper_build_rejects_preseeded_output_before_launching_cargo() {
-        let fixture = Fixture::new("build-preflight");
-        let target = Target::parse("aarch64-apple-darwin").unwrap();
-        let destination = fixture
-            .root
-            .join("dist/bin/aarch64-apple-darwin/hosts-helper");
-        fs::create_dir_all(destination.parent().unwrap()).unwrap();
-        fs::write(&destination, b"stale helper").unwrap();
-        let launched = Cell::new(false);
-
-        let error = build_helper_with(&fixture.root, &target, true, |_| {
-            launched.set(true);
-            Err("injected build failure".to_owned())
-        })
-        .unwrap_err();
-
-        assert!(error.contains("already exists"));
-        assert!(!launched.get());
-        assert_eq!(fs::read(destination).unwrap(), b"stale helper");
-    }
-
-    #[test]
-    fn helper_publish_preserves_colliding_temporary_file_it_did_not_create() {
-        let fixture = Fixture::new("publish-temp-collision");
-        let source = fixture.write("source-helper", b"helper payload");
-        let output = fixture.path("output");
-        fs::create_dir(&output).unwrap();
-        let destination = output.join("hosts-helper");
-        let temporary = output.join(".preexisting-temp");
-        fs::write(&temporary, b"not owned by publisher").unwrap();
-
-        let error = publish_artifact_to_temporary(&source, &destination, &temporary, |_| Ok(()))
-            .unwrap_err();
-
-        assert!(error.contains("cannot create"));
-        assert!(!destination.exists());
-        assert_eq!(fs::read(temporary).unwrap(), b"not owned by publisher");
-    }
-
-    fn stage_options(
-        target: &str,
-        desktop: PathBuf,
-        helper: PathBuf,
-        output: PathBuf,
-    ) -> StageOptions {
+    fn stage_options(target: &str, desktop: PathBuf, output: PathBuf) -> StageOptions {
         StageOptions {
             target: Target::parse(target).unwrap(),
             desktop,
-            helper,
             output,
             version: "0.1.0".to_owned(),
             linux_depends: None,

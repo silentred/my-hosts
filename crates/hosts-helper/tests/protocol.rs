@@ -182,6 +182,32 @@ fn helper_exit_codes_round_trip_stable_errors_for_windows() {
 }
 
 #[test]
+fn session_startup_exit_codes_round_trip_stable_errors_for_windows() {
+    for code in [
+        "invalid_bootstrap",
+        "not_elevated",
+        "invalid_installation",
+        "unsafe_helper",
+        "helper_changed",
+        "helper_not_installed",
+        "random_failed",
+        "session_auth_failed",
+        "session_timeout",
+        "elevation_check_failed",
+        "session_protocol_error",
+        "session_frame_too_large",
+        "session_io_failed",
+    ] {
+        let exit_code = helper_exit_code(code);
+        assert!(
+            exit_code >= 42,
+            "{code} did not receive a startup exit code"
+        );
+        assert_eq!(helper_error_from_exit_code(exit_code.into()).code, code);
+    }
+}
+
+#[test]
 fn windows_ace_classifier_rejects_every_portable_mutation_right() {
     for access_mask in [0x1000_0000, 0x0000_0010, 0x0000_0100] {
         let classification = classify_windows_aces(&[WindowsAceFacts {

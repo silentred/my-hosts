@@ -8,11 +8,15 @@ use std::collections::HashSet;
 
 use crate::{AppError, Config, Pending, RecordSet, digest};
 
-const CONFIG_VERSION: u32 = 1;
+const CONFIG_VERSION: u32 = 2;
+const LEGACY_CONFIG_VERSION: u32 = 1;
 const CONFIG_FILE: &str = "config.json";
 const ORIGINAL_HOSTS_FILE: &str = "original-hosts";
 const PENDING_FILE: &str = "pending.json";
 const LOCK_FILE: &str = ".store.lock";
+const DEFAULT_RECORD_SET_ID: &str = "local";
+pub const DEFAULT_RECORD_SET_NAME: &str = "本机配置";
+const LEGACY_DEFAULT_RECORD_SET_NAME: &str = "Local";
 
 #[derive(Debug)]
 pub struct Store {
@@ -33,12 +37,13 @@ impl Store {
             return Ok(None);
         };
         let path = self.dir.join(CONFIG_FILE);
-        let config = serde_json::from_slice(&bytes).map_err(|error| {
+        let mut config = serde_json::from_slice(&bytes).map_err(|error| {
             AppError::new(
                 "invalid_config",
                 format!("failed to decode {}: {error}", path.display()),
             )
         })?;
+        migrate_config(&mut config);
         validate_config(&config)?;
         Ok(Some(config))
     }
@@ -59,8 +64,8 @@ impl Store {
             version: CONFIG_VERSION,
             revision: 0,
             sets: vec![RecordSet {
-                id: "local".to_owned(),
-                name: "Local".to_owned(),
+                id: DEFAULT_RECORD_SET_ID.to_owned(),
+                name: DEFAULT_RECORD_SET_NAME.to_owned(),
                 content,
                 enabled: true,
             }],
@@ -86,12 +91,14 @@ impl Store {
             return Ok(None);
         };
         let path = self.dir.join(PENDING_FILE);
-        let pending: Pending = serde_json::from_slice(&bytes).map_err(|error| {
+        let mut pending: Pending = serde_json::from_slice(&bytes).map_err(|error| {
             AppError::new(
                 "invalid_pending",
                 format!("failed to decode {}: {error}", path.display()),
             )
         })?;
+        migrate_config(&mut pending.before);
+        migrate_config(&mut pending.candidate);
         validate_config(&pending.before)?;
         validate_config(&pending.candidate)?;
         Ok(Some(pending))
@@ -185,6 +192,17 @@ impl Store {
                     .map_err(|error| io_error("store_read_failed", &path, error))
             }
         }
+    }
+}
+
+fn migrate_config(config: &mut Config) {
+    if config.version == LEGACY_CONFIG_VERSION {
+        if let Some(set) = config.sets.iter_mut().find(|set| {
+            set.id == DEFAULT_RECORD_SET_ID && set.name == LEGACY_DEFAULT_RECORD_SET_NAME
+        }) {
+            set.name = DEFAULT_RECORD_SET_NAME.to_owned();
+        }
+        config.version = CONFIG_VERSION;
     }
 }
 
