@@ -9,15 +9,15 @@
 - 桌面 GUI 使用 gpui-kit 0.12.0，固定到提交 `0cd3867e6f44e39b164b1eeb802a1fc970689b75`。
 - 每个 crate 独立维护清单和 lockfile。常规命令应通过 `--manifest-path` 指定包，并使用 `--locked`。
 - 产品目标覆盖 Windows、Linux 和 macOS 的 x86_64、arm64。本版自动发布 Windows AMD64 和 macOS arm64。
-- 发布载荷只有一个桌面可执行文件。它同时提供普通用户 GUI 和受控的内部提权会话入口。
+- macOS DMG 中只有一个应用 bundle。GUI 构建时内嵌单独编译的固定用途 session worker，不安装常驻 helper 或系统服务。
 
 ## 组件职责
 
 | 组件 | 职责 | 边界 |
 | --- | --- | --- |
 | `hosts-core` | Hosts 解析、合并与优先级、领域模型、配置存储、事务恢复、摘要校验和服务编排 | 不依赖 GUI，不负责系统授权 |
-| `hosts-helper` | 固定用途的提权会话协议、请求校验、心跳、Hosts 安全替换和读回 | 协议不接收任意路径或任意命令 |
-| `hosts-platform` | 校验受保护的已安装程序，调用系统授权机制，复用提权会话 | 只操作操作系统固定的 Hosts 路径 |
+| `hosts-helper` | 固定用途的提权会话协议、请求校验、心跳、Hosts 安全替换和读回，也可用 `macos-session-bin` 构建供 GUI 内嵌的 macOS worker | 协议不接收任意路径或任意命令 |
+| `hosts-platform` | 调用各系统授权机制并复用提权会话。macOS 首次写入时在私有 root 临时目录中校验、运行内嵌 worker | 只操作操作系统固定的 Hosts 路径 |
 | `hosts-ui` | 与 GUI 框架无关的会话、选择、草稿、确认流程和后台 worker 状态 | 不渲染控件，不直接访问系统 Hosts |
 | `hosts-desktop` | gpui-kit 桌面界面、本地化、编辑器、对话框、系统 Hosts 视图、程序入口 | `e2e` feature 只允许临时 fixture 模式 |
 | `xtask` | 检查二进制格式和架构，生成原生安装载荷，复制第三方许可证 | staging 不安装、不提权、不签名，也不启动应用 |
@@ -29,7 +29,7 @@ GPUI 事件
   -> hosts-ui Session / Worker
   -> hosts-core Service
   -> hosts-platform SystemHosts
-  -> hosts-helper 提权会话
+  -> hosts-helper 固定用途提权会话
   -> 固定 Hosts 文件原子替换与摘要读回
   -> 本地配置提交
 ```
@@ -38,7 +38,7 @@ GPUI 事件
 
 ## 本地开发与检查
 
-下面的命令均从仓库根目录运行。启动桌面 GUI 可直接使用普通用户权限：
+下面的命令均从仓库根目录运行。普通开发构建可以启动 GUI，但 macOS 上需要实际写入系统 Hosts 时，应使用本页后续的 `macos-bundle` 构建流程，以便内嵌 session worker。
 
 ```sh
 cargo run --manifest-path crates/hosts-desktop/Cargo.toml --locked
@@ -95,7 +95,7 @@ cargo generate-lockfile --manifest-path crates/hosts-desktop/Cargo.toml
 cargo metadata --manifest-path crates/hosts-desktop/Cargo.toml --locked
 ```
 
-截至 2026-12-10，Apple Silicon macOS 上已使用 Rust 1.100.1 跑通五个非桌面包的测试、桌面端 50 项测试和 macOS E2E 脚本自检。桌面预览已启动过，未签名安装包已生成并检查过载荷。本机缺少自动化运行器的辅助功能权限，原生 AX 交互仍待验证。
+截至 2026-12-10，Apple Silicon macOS 上已使用 Rust 1.100.1 跑通五个非桌面包的测试、桌面端 50 项测试和 macOS E2E 脚本自检。桌面预览已启动过。本机缺少自动化运行器的辅助功能权限，原生 AX 交互仍待验证。DMG、内嵌 worker 和迁移流程需要在合入后记录新的完整验证证据。
 
 ## 测试分层
 
@@ -127,7 +127,7 @@ bash scripts/testing/macos-e2e.sh
 | 平台 | Rust target | Runner | 发布文件 |
 | --- | --- | --- | --- |
 | Windows AMD64 | `x86_64-pc-windows-msvc` | `windows-2022` | `my-hosts-vX.Y.Z-windows-amd64.zip` |
-| macOS Apple Silicon | `aarch64-apple-darwin` | `macos-15` | `my-hosts-vX.Y.Z-darwin-arm64.pkg` |
+| macOS Apple Silicon | `aarch64-apple-darwin` | `macos-15` | `my-hosts-vX.Y.Z-darwin-arm64.dmg` |
 
 **试构建。** 工作流进入默认分支后，在 GitHub 的 **Actions → Build and release → Run workflow** 选择分支运行。两个包可从运行页的 Artifacts 下载。日常 push 和 PR 不触发发布。
 
@@ -140,7 +140,7 @@ git push origin v0.1.0
 
 只有推送形如 `v1.2.3` 的正式版本标签才触发发布流程。两个构建都会核对标签和包版本。两者都打包成功后，发布任务将文件上传到同名 Release 草稿，再公开发布。失败时可在 Actions 页面重跑该次任务，继续上传未完成的草稿。
 
-两个发行包均未签名。Windows ZIP 内含可执行文件及第三方许可证，系统 Hosts 提权写入仍依赖下文的受保护安装位置。
+Windows ZIP 未签名。macOS DMG 中的应用使用 ad hoc 签名，尚未 Developer ID 签名或 notarize。Windows ZIP 内含可执行文件及第三方许可证。macOS DMG 包含 **My Hosts.app**、指向 `/Applications` 的快捷方式和 `/h` 应用图标。
 
 ## Staging 与打包
 
@@ -150,39 +150,87 @@ git push origin v0.1.0
 
 ### macOS
 
+macOS release build 分两步完成。先从 `hosts-helper` crate 构建固定用途 worker，并单独做 ad hoc 签名。再通过绝对路径环境变量把 worker 注入启用了 `macos-bundle` 的 GUI 构建。
+
 ```sh
-cargo build --manifest-path crates/hosts-desktop/Cargo.toml \
-  --locked --release --target aarch64-apple-darwin
+cargo build --manifest-path crates/hosts-helper/Cargo.toml \
+  --locked --release --target aarch64-apple-darwin \
+  --features macos-session-bin --bin my-hosts-session
+
+session_bin="$(pwd)/crates/hosts-helper/target/aarch64-apple-darwin/release/my-hosts-session"
+test "${session_bin#/}" != "$session_bin"
+codesign --force --sign - "$session_bin"
+codesign --verify --strict "$session_bin"
+
+MY_HOSTS_SESSION_BINARY="$session_bin" \
+  cargo build --manifest-path crates/hosts-desktop/Cargo.toml \
+    --locked --release --target aarch64-apple-darwin \
+    --features macos-bundle --bin hosts-desktop
 
 cargo run --manifest-path crates/xtask/Cargo.toml --locked -- stage \
   --target aarch64-apple-darwin \
   --desktop crates/hosts-desktop/target/aarch64-apple-darwin/release/hosts-desktop \
   --out dist/stage/aarch64-apple-darwin \
-  --version 0.1.0
+  --version 0.1.0 \
+  --macos-icon packaging/macos/MyHosts.icns
 
-pkgbuild --root dist/stage/aarch64-apple-darwin/root \
-  --component-plist packaging/macos/components.plist \
-  --scripts packaging/macos/scripts \
-  --identifier com.my-hosts.installer --version 0.1.0 \
-  --install-location / --ownership recommended \
-  dist/my-hosts-aarch64-apple-darwin.pkg
-
-pkgutil --payload-files dist/my-hosts-aarch64-apple-darwin.pkg
+packaging/macos/build-dmg.sh \
+  dist/stage/aarch64-apple-darwin \
+  dist/my-hosts-aarch64-apple-darwin.dmg
 ```
 
-必须保留 `--component-plist` 和 `--scripts`。前者禁止 bundle relocation，后者负责受控的旧版本迁移。生成的本地包未签名，正式分发仍需签名和 notarization。
+`MY_HOSTS_SESSION_BINARY` 指向已构建并签名的 worker，使用绝对路径。GUI 编译时嵌入 worker 字节。首次写系统 Hosts 时，GUI 从内嵌字节计算 SHA-256 并请求系统授权。授权脚本在 root 私有临时目录内复制 worker，核对摘要后才运行。worker 仅接受固定用途会话协议。会话正常结束后临时文件会被清理。
 
-只有需要验证正式安装和提权链路时，才在明确授权的一次性机器上执行安装。
+`xtask stage` 生成 `My Hosts.app` 和指向 `/Applications` 的快捷方式。应用资源中包含 `MyHosts.icns` 和第三方许可证。`build-dmg.sh` 的参数依次为 staging 目录和新的输出 DMG 路径。脚本对应用做 ad hoc 签名，创建压缩磁盘映像，重新只读挂载并核对应用、快捷方式和签名。
+
+本地检查 DMG 后，将应用拖入 `/Applications`。下列命令只挂载和检查，不安装或提权。
 
 ```sh
-sudo /usr/sbin/installer \
-  -pkg dist/my-hosts-aarch64-apple-darwin.pkg -target /
-stat -f '%Su %Sg %Sp %N' \
-  '/Library/Application Support/My Hosts/My Hosts.app/Contents/MacOS/my-hosts'
-open '/Applications/My Hosts.app'
+hdiutil verify dist/my-hosts-aarch64-apple-darwin.dmg
+mount_dir=$(mktemp -d "${TMPDIR:-/tmp}/my-hosts-dmg.XXXXXX")
+hdiutil attach -readonly -nobrowse \
+  -mountpoint "$mount_dir" dist/my-hosts-aarch64-apple-darwin.dmg
+codesign --verify --deep --strict "$mount_dir/My Hosts.app"
+hdiutil detach "$mount_dir"
+rmdir "$mount_dir"
 ```
 
-真实 bundle 安装在 `/Library/Application Support/My Hosts/My Hosts.app`。`/Applications/My Hosts.app` 是相对符号链接，只负责普通启动。`/Applications` 的常规权限不能作为提权可执行文件的信任根。
+当前 DMG 使用 ad hoc 签名，正式分发仍需 Developer ID 签名和 notarization。不要把 `e2e` feature 用于发行构建。
+
+#### 从旧 PKG 迁移
+
+旧 PKG 在 `/Applications/My Hosts.app` 留下相对符号链接。迁移前先退出应用，只在目标完全匹配旧安装器输出时删除该入口。
+
+```sh
+launch_entry='/Applications/My Hosts.app'
+expected_target='../Library/Application Support/My Hosts/My Hosts.app'
+
+if [ -L "$launch_entry" ] && [ "$(readlink "$launch_entry")" = "$expected_target" ]; then
+  rm "$launch_entry"
+elif [ -e "$launch_entry" ] || [ -L "$launch_entry" ]; then
+  echo '拒绝删除非预期的 Applications 项' >&2
+  exit 1
+fi
+```
+
+随后从 DMG 把新的真实应用拖入 `/Applications`。这个过程保留用户配置、应用备份和系统 Hosts。
+
+确认新版本正常后，旧的受保护 app 和 receipt 可以单独清理。下面的检查不会匹配符号链接，也不会修改 `Legacy My Hosts.app`。
+
+```sh
+old_app='/Library/Application Support/My Hosts/My Hosts.app'
+
+if [ -d "$old_app" ] && [ ! -L "$old_app" ] && \
+   [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \
+        "$old_app/Contents/Info.plist" 2>/dev/null)" = 'com.my-hosts.desktop' ]; then
+  sudo rm -rf "$old_app"
+fi
+sudo pkgutil --forget com.my-hosts.installer
+```
+
+#### 卸载
+
+先退出应用，再删除真实的 `/Applications/My Hosts.app`。这会移除程序，并保留用户配置与当前系统 Hosts。用户数据清理属于单独操作，不能和卸载应用混在一起。
 
 ### Linux
 
@@ -214,24 +262,17 @@ Windows staging 生成 `dist/stage/<target>/My Hosts/`，其中包含 `my-hosts.
 
 ## 安装与授权安全边界
 
-| 平台 | 受保护可执行文件 | 授权机制 | 固定 Hosts 路径 |
+| 平台 | 应用或 worker | 授权机制 | 固定 Hosts 路径 |
 | --- | --- | --- | --- |
-| macOS | `/Library/Application Support/My Hosts/My Hosts.app/Contents/MacOS/my-hosts` | `osascript` 启动内部会话模式 | canonical `/etc/hosts` |
-| Linux | `/usr/bin/my-hosts` | `pkexec` 启动内部会话模式 | `/etc/hosts` |
-| Windows | `%ProgramFiles%\My Hosts\my-hosts.exe` | `ShellExecuteExW` 的 `runas` | `GetSystemDirectoryW()/drivers/etc/hosts` |
+| macOS | `/Applications/My Hosts.app` 内嵌固定用途 worker | 首次写入时在私有 root 临时目录校验内嵌 worker 的 SHA-256，再授权运行 | canonical `/etc/hosts` |
+| Linux | 受保护的 `/usr/bin/my-hosts` | `pkexec` 启动内部会话模式 | `/etc/hosts` |
+| Windows | 受保护的 `%ProgramFiles%\My Hosts\my-hosts.exe` | `ShellExecuteExW` 的 `runas` | `GetSystemDirectoryW()/drivers/etc/hosts` |
 
-授权前和内部会话入口都会重新验证可执行文件。用户所有、可写、符号链接、reparse point、hardlink、不安全祖先目录或文件身份变化都会被拒绝。macOS 还检查可能授予修改权限的 extended ACL。
+macOS 的授权脚本对临时目录中的 worker 校验 SHA-256，预期摘要来自运行中 GUI 的内嵌字节。Linux 和 Windows 在授权前及内部会话入口验证已安装可执行文件的身份与权限。
 
 提权协议有版本和大小限制，拒绝未知字段，携带预期摘要与目标摘要。写入使用固定目标、同级锁、备份与恢复文件、原子替换和摘要读回。GUI 退出、连接断开或心跳超时会结束提权进程。响应丢失后的写入不会自动重试。
 
-`hosts-desktop --check-authorization` 可验证已安装应用的授权启动和会话复用。该命令会显示系统授权提示，但不会发送 Apply 请求或写入 Hosts。
-
-```sh
-'/Library/Application Support/My Hosts/My Hosts.app/Contents/MacOS/my-hosts' \
-  --check-authorization
-```
-
-若 macOS 授权启动在提示框出现前被 `SIGKILL`，应检查 endpoint security 日志。明确的进程执行阻止需要由安全策略负责人处理，不能通过解释器绕开。
+macOS 授权链路应从 DMG 安装后的 GUI 验证。第一次更改启用状态或保存已启用记录集时应出现系统授权提示，同一 GUI 生命周期内的后续写入应复用现有 session。退出后再次写入应重新授权。若授权启动在提示框出现前被 `SIGKILL`，应检查 endpoint security 日志。明确的进程执行阻止需要由安全策略负责人处理，不能通过解释器绕开。
 
 ## 发布验证要求
 

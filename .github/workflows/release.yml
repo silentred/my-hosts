@@ -29,7 +29,7 @@ jobs:
             runner: macos-15
             target: aarch64-apple-darwin
             binary: hosts-desktop
-            extension: pkg
+            extension: dmg
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -61,14 +61,31 @@ jobs:
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "ASSET=my-hosts-v$version-$PLATFORM.$EXTENSION" >> "$GITHUB_ENV"
 
+      - name: Build embedded macOS session executable
+        if: runner.os == 'macOS'
+        run: |
+          cargo build --manifest-path crates/hosts-helper/Cargo.toml --locked --release \
+            --target "$TARGET" --features macos-session-bin --bin my-hosts-session
+          session_binary="$GITHUB_WORKSPACE/target/$TARGET/release/my-hosts-session"
+          codesign --force --sign - "$session_binary"
+          codesign --verify --strict "$session_binary"
+          echo "MY_HOSTS_SESSION_BINARY=$session_binary" >> "$GITHUB_ENV"
+
       - name: Build and stage native executable
         env:
           BINARY: ${{ matrix.binary }}
         run: |
-          cargo build --manifest-path "$DESKTOP" --locked --release --target "$TARGET"
+          desktop_args=()
+          stage_args=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            desktop_args+=(--features macos-bundle)
+            stage_args+=(--macos-icon packaging/macos/MyHosts.icns)
+          fi
+          cargo build --manifest-path "$DESKTOP" --locked --release --target "$TARGET" \
+            "${desktop_args[@]}"
           cargo run --manifest-path crates/xtask/Cargo.toml --locked -- stage \
             --desktop "target/$TARGET/release/$BINARY" --target "$TARGET" \
-            --out dist/stage --version "$VERSION"
+            --out dist/stage --version "$VERSION" "${stage_args[@]}"
 
       - name: Package Windows ZIP
         if: runner.os == 'Windows'
@@ -77,13 +94,9 @@ jobs:
           7z a -tzip "../$ASSET" "My Hosts"
           7z t "../$ASSET"
 
-      - name: Package macOS installer
+      - name: Package macOS disk image
         if: runner.os == 'macOS'
-        run: |
-          pkgbuild --root dist/stage/root --component-plist packaging/macos/components.plist \
-            --scripts packaging/macos/scripts --identifier com.my-hosts.installer \
-            --version "$VERSION" --install-location / --ownership recommended "dist/$ASSET"
-          pkgutil --payload-files "dist/$ASSET"
+        run: packaging/macos/build-dmg.sh dist/stage "dist/$ASSET"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -111,7 +124,7 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           windows="my-hosts-$TAG-windows-amd64.zip"
-          macos="my-hosts-$TAG-darwin-arm64.pkg"
+          macos="my-hosts-$TAG-darwin-arm64.dmg"
           test -s "assets/$windows" && test -s "assets/$macos" || exit 1
           if release=$(gh release view "$TAG" --json isDraft,assets); then
             if [[ $(jq -r '.isDraft' <<< "$release") == false ]]; then
@@ -121,7 +134,7 @@ jobs:
             fi
           else
             gh release create "$TAG" --draft --verify-tag --title "My Hosts $TAG" --generate-notes \
-              --notes 'Unsigned packages: Windows AMD64 ZIP and macOS Apple Silicon installer.'
+              --notes 'Windows AMD64 ZIP and macOS Apple Silicon DMG. The macOS app is ad hoc signed and has not been notarized.'
           fi
           gh release upload "$TAG" "assets/$windows" "assets/$macos" --clobber
           gh release edit "$TAG" --draft=false

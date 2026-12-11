@@ -4,6 +4,14 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100.1"
 
+[features]
+macos-session-bin = []
+
+[[bin]]
+name = "my-hosts-session"
+path = "src/bin/macos_session.rs"
+required-features = ["macos-session-bin"]
+
 [dependencies]
 hosts-core = { path = "../hosts-core" }
 libc = "0.2.191"

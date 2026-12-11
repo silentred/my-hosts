@@ -71,7 +71,7 @@ pub struct SystemHosts {
 
 /// Exercise native authorization and session reuse without sending any hosts write.
 pub fn check_authorization(application: PathBuf) -> Result<(), AppError> {
-    validate_installed_application(&application)?;
+    launcher_identity(&application)?;
     let session = session::SessionClient::start(application)?;
     session.ping()?;
     session.ping()
@@ -79,7 +79,7 @@ pub fn check_authorization(application: PathBuf) -> Result<(), AppError> {
 
 impl SystemHosts {
     pub fn new(helper_path: PathBuf) -> Result<Self, AppError> {
-        let helper_identity = validate_installed_application(&helper_path)?;
+        let helper_identity = launcher_identity(&helper_path)?;
         Ok(Self {
             helper_path,
             helper_identity,
@@ -88,6 +88,34 @@ impl SystemHosts {
         })
     }
 }
+
+#[cfg(target_os = "macos")]
+fn launcher_identity(path: &Path) -> Result<StoredHelperIdentity, AppError> {
+    use std::os::unix::fs::MetadataExt;
+    // The GUI may be user-owned. The privileged session never executes this path.
+    if path != Path::new(macos::APPLICATION_EXECUTABLE) {
+        return Err(AppError::new(
+            "unsafe_helper",
+            "unexpected application location",
+        ));
+    }
+    let running = std::env::current_exe()
+        .map_err(|e| AppError::new("invalid_installation", e.to_string()))?;
+    if running != path || path.canonicalize().as_deref().ok() != Some(path) {
+        return Err(AppError::new(
+            "invalid_installation",
+            "drag My Hosts into Applications and open the installed copy",
+        ));
+    }
+    let metadata = fs::metadata(path).map_err(|e| helper_open_error(path, &e))?;
+    Ok(StoredHelperIdentity {
+        first: metadata.dev(),
+        second: metadata.ino(),
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+use validate_installed_application as launcher_identity;
 
 /// Validate the protected executable both before elevation and at internal entry.
 pub fn validate_installed_application(path: &Path) -> Result<StoredHelperIdentity, AppError> {
@@ -111,7 +139,7 @@ impl HostsAccess for SystemHosts {
     }
 
     fn apply(&self, expected_digest: &str, content: &str) -> Result<(), AppError> {
-        let current_identity = inspect_installed_helper(&self.helper_path)?;
+        let current_identity = launcher_identity(&self.helper_path)?;
         validate_helper_identity(self.helper_identity, current_identity)?;
         let request = Request {
             version: 1,

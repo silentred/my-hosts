@@ -13,6 +13,14 @@ My Hosts is a desktop app for managing your system's `hosts` file. Organize IPv4
 
 My Hosts targets **Windows**, **Linux (GNU)**, and **macOS** on both **x86_64** and **arm64**. The desktop app has been built and tested locally on Apple Silicon.
 
+## Install on macOS
+
+Open the Apple Silicon DMG, drag **My Hosts.app** onto **Applications**, then eject the disk image. Launch My Hosts from Applications. The app is ad hoc signed and has not been notarized.
+
+To uninstall, quit My Hosts and move it from Applications to the Trash. Your record sets and current system hosts file are preserved.
+
+**Upgrading from the PKG?** Quit My Hosts and remove the old installer's Applications shortcut before dragging in the new app. See the [migration instructions (Simplified Chinese)](docs/development_cn.md#%E4%BB%8E%E6%97%A7-pkg-%E8%BF%81%E7%A7%BB).
+
 ## Documentation
 
 - [Design and usage guide (Simplified Chinese)](docs/design_cn.md)

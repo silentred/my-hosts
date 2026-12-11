@@ -85,6 +85,7 @@ struct StageOptions {
     output: PathBuf,
     version: String,
     linux_depends: Option<String>,
+    macos_icon: Option<PathBuf>,
 }
 
 fn main() -> ExitCode {
@@ -137,6 +138,7 @@ fn parse_stage_args(arguments: &[String]) -> Result<Task, String> {
     let mut output = None;
     let mut version = None;
     let mut linux_depends = None;
+    let mut macos_icon = None;
     let mut index = 0;
     while index < arguments.len() {
         let slot = match arguments[index].as_str() {
@@ -145,6 +147,7 @@ fn parse_stage_args(arguments: &[String]) -> Result<Task, String> {
             "--out" if output.is_none() => 2,
             "--version" if version.is_none() => 3,
             "--linux-depends" if linux_depends.is_none() => 4,
+            "--macos-icon" if macos_icon.is_none() => 5,
             _ => return Err(usage()),
         };
         index += 1;
@@ -155,6 +158,7 @@ fn parse_stage_args(arguments: &[String]) -> Result<Task, String> {
             2 => output = Some(PathBuf::from(value)),
             3 => version = Some(value),
             4 => linux_depends = Some(value),
+            5 => macos_icon = Some(PathBuf::from(value)),
             _ => unreachable!(),
         }
         index += 1;
@@ -165,6 +169,7 @@ fn parse_stage_args(arguments: &[String]) -> Result<Task, String> {
         output: output.ok_or_else(usage)?,
         version: version.ok_or_else(usage)?,
         linux_depends,
+        macos_icon,
     }))
 }
 
@@ -180,6 +185,13 @@ fn stage_payload(options: &StageOptions, license: &Path) -> Result<(), String> {
     }
     if options.target.platform == Platform::Linux {
         validate_linux_depends(options.linux_depends.as_deref())?;
+    }
+    if options.target.platform == Platform::Macos {
+        let icon = options
+            .macos_icon
+            .as_deref()
+            .ok_or_else(|| "macOS staging requires --macos-icon <path>".to_owned())?;
+        validate_plain_file(icon, "macOS application icon")?;
     }
 
     let parent = options
@@ -217,29 +229,27 @@ fn stage_payload(options: &StageOptions, license: &Path) -> Result<(), String> {
 }
 
 fn stage_macos(options: &StageOptions, license: &Path, root: &Path) -> Result<(), String> {
-    let contents = root.join("root/Library/Application Support/My Hosts/My Hosts.app/Contents");
+    let contents = root.join("My Hosts.app/Contents");
     copy_with_mode(&options.desktop, &contents.join("MacOS/my-hosts"), 0o755)?;
     copy_with_mode(
         license,
         &contents.join("Resources/THIRD_PARTY_LICENSES/gpui-kit-Apache-2.0.txt"),
         0o644,
     )?;
+    copy_with_mode(
+        options
+            .macos_icon
+            .as_deref()
+            .expect("macOS icon was validated"),
+        &contents.join("Resources/MyHosts.icns"),
+        0o644,
+    )?;
     let plist = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>my-hosts</string><key>CFBundleIdentifier</key><string>com.my-hosts.desktop</string><key>CFBundleName</key><string>My Hosts</string><key>CFBundleShortVersionString</key><string>{}</string><key>CFBundleVersion</key><string>{}</string></dict></plist>\n",
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\"><dict><key>CFBundleExecutable</key><string>my-hosts</string><key>CFBundleIconFile</key><string>MyHosts</string><key>CFBundleIdentifier</key><string>com.my-hosts.desktop</string><key>CFBundleName</key><string>My Hosts</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>{}</string><key>CFBundleVersion</key><string>{}</string><key>LSMinimumSystemVersion</key><string>13.0</string><key>NSHighResolutionCapable</key><true/></dict></plist>\n",
         options.version, options.version
     );
     write_with_mode(&contents.join("Info.plist"), plist.as_bytes(), 0o644)?;
-    let launch_entry = root.join("root/Applications/My Hosts.app");
-    fs::create_dir_all(
-        launch_entry
-            .parent()
-            .expect("macOS launch entry has a parent"),
-    )
-    .map_err(|error| format!("cannot create macOS Applications directory: {error}"))?;
-    create_relative_symlink(
-        Path::new("../Library/Application Support/My Hosts/My Hosts.app"),
-        &launch_entry,
-    )
+    create_relative_symlink(Path::new("/Applications"), &root.join("Applications"))
 }
 
 #[cfg(unix)]
@@ -429,7 +439,7 @@ fn set_mode(_path: &Path, _mode: u32) -> Result<(), String> {
 }
 
 fn usage() -> String {
-    "usage:\n  cargo run --manifest-path crates/xtask/Cargo.toml -- stage --target <triple> --desktop <path> --out <new-directory> --version <version> [--linux-depends <native-control-value>]".to_owned()
+    "usage:\n  cargo run --manifest-path crates/xtask/Cargo.toml -- stage --target <triple> --desktop <path> --out <new-directory> --version <version> [--linux-depends <native-control-value>] [--macos-icon <path>]".to_owned()
 }
 
 #[cfg(test)]
@@ -530,7 +540,10 @@ mod tests {
         let fixture = Fixture::new("wrong-architecture");
         let desktop = fixture.write("my-hosts", &macho(Architecture::X86_64));
         let output = fixture.path("stage");
-        let options = stage_options("aarch64-apple-darwin", desktop, output.clone());
+        let options = with_macos_icon(
+            stage_options("aarch64-apple-darwin", desktop, output.clone()),
+            &fixture,
+        );
 
         let error = stage_payload(&options, &license_fixture(&fixture)).unwrap_err();
 
@@ -544,30 +557,36 @@ mod tests {
         let fixture = Fixture::new("macos-stage");
         let desktop = fixture.write("my-hosts", &macho(Architecture::Arm64));
         let output = fixture.path("stage");
-        let options = stage_options("aarch64-apple-darwin", desktop, output.clone());
+        let options = with_macos_icon(
+            stage_options("aarch64-apple-darwin", desktop, output.clone()),
+            &fixture,
+        );
 
         stage_payload(&options, &license_fixture(&fixture)).unwrap();
 
         assert!(
             output
-                .join(
-                    "root/Library/Application Support/My Hosts/My Hosts.app/Contents/MacOS/my-hosts"
-                )
+                .join("My Hosts.app/Contents/MacOS/my-hosts")
                 .is_file()
         );
-        assert!(
-            output
-                .join("root/Library/Application Support/My Hosts/My Hosts.app/Contents/Info.plist")
-                .is_file()
+        assert!(output.join("My Hosts.app/Contents/Info.plist").is_file());
+        assert_eq!(
+            fs::read_link(output.join("Applications")).unwrap(),
+            Path::new("/Applications")
         );
         assert_eq!(
-            fs::read_link(output.join("root/Applications/My Hosts.app")).unwrap(),
-            Path::new("../Library/Application Support/My Hosts/My Hosts.app")
-        );
-        assert_eq!(
-            fs::read_to_string(output.join("root/Library/Application Support/My Hosts/My Hosts.app/Contents/Resources/THIRD_PARTY_LICENSES/gpui-kit-Apache-2.0.txt")).unwrap(),
+            fs::read_to_string(output.join(
+                "My Hosts.app/Contents/Resources/THIRD_PARTY_LICENSES/gpui-kit-Apache-2.0.txt"
+            ))
+            .unwrap(),
             "verified apache license\n"
         );
+        assert_eq!(
+            fs::read(output.join("My Hosts.app/Contents/Resources/MyHosts.icns")).unwrap(),
+            b"test icon"
+        );
+        let plist = fs::read_to_string(output.join("My Hosts.app/Contents/Info.plist")).unwrap();
+        assert!(plist.contains("<key>CFBundleIconFile</key><string>MyHosts</string>"));
     }
 
     #[test]
@@ -648,7 +667,13 @@ mod tests {
             output,
             version: "0.1.0".to_owned(),
             linux_depends: None,
+            macos_icon: None,
         }
+    }
+
+    fn with_macos_icon(mut options: StageOptions, fixture: &Fixture) -> StageOptions {
+        options.macos_icon = Some(fixture.write("MyHosts.icns", b"test icon"));
+        options
     }
 
     fn license_fixture(fixture: &Fixture) -> PathBuf {

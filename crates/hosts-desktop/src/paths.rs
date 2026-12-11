@@ -63,9 +63,7 @@ fn app_data_dir_for(platform: Platform, vars: &HashMap<OsString, OsString>) -> i
 
 fn helper_path_for(platform: Platform, vars: &HashMap<OsString, OsString>) -> io::Result<PathBuf> {
     match platform {
-        Platform::Macos => Ok(PathBuf::from(
-            "/Library/Application Support/My Hosts/My Hosts.app/Contents/MacOS/my-hosts",
-        )),
+        Platform::Macos => Ok(PathBuf::from(hosts_platform::macos::APPLICATION_EXECUTABLE)),
         Platform::Linux => Ok(PathBuf::from("/usr/bin/my-hosts")),
         Platform::Windows => required_absolute(vars, "ProgramFiles", platform)
             .map(|root| root.join("My Hosts/my-hosts.exe")),
@@ -185,12 +183,10 @@ mod tests {
     }
 
     #[test]
-    fn privileged_mode_uses_the_protected_main_executable() {
+    fn application_paths_follow_native_installation_layouts() {
         assert_eq!(
             helper_path_for(Platform::Macos, &HashMap::new()).unwrap(),
-            PathBuf::from(
-                "/Library/Application Support/My Hosts/My Hosts.app/Contents/MacOS/my-hosts"
-            )
+            PathBuf::from("/Applications/My Hosts.app/Contents/MacOS/my-hosts")
         );
         assert_eq!(
             helper_path_for(Platform::Linux, &HashMap::new()).unwrap(),

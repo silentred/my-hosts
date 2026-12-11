@@ -6,6 +6,7 @@ rust-version = "1.100.1"
 
 [features]
 e2e = []
+macos-bundle = ["hosts-platform/macos-bundle"]
 
 [dependencies]
 gpui-kit = { git = "https://github.com/longbridge/gpui-kit", rev = "0cd3867e6f44e39b164b1eeb802a1fc970689b75", version = "0.12.0" }
