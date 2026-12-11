@@ -1,0 +1,26 @@
+docs/development_cn.md
+  s_31253bc556ed6d::t_090f63a42a3a94 98,202
+docs/design_cn.md
+  s_31253bc556ed6d::t_090f63a42a3a94 39
+  s_31253bc556ed6d::t_0a9c7a07bffe5c 50
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "646898a64d6504ee5e31b787cf01416aaa4d6f22",
+  "prompts": {},
+  "sessions": {
+    "s_31253bc556ed6d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25f02-16fc-7d43-bfd0-2b51cf780f4f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  },
+  "trace_turns": {
+    "t_090f63a42a3a94": 30,
+    "t_0a9c7a07bffe5c": 30
+  }
+}
