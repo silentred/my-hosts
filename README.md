@@ -1,3 +1,5 @@
+[![Build and release](https://github.com/silentred/my-hosts/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/silentred/my-hosts/actions/workflows/release.yml)
+
 # My Hosts
 
 My Hosts is a desktop app for managing your system's `hosts` file. Organize IPv4 and IPv6 mappings into record sets, switch sets on or off, and use their order to resolve conflicts.
