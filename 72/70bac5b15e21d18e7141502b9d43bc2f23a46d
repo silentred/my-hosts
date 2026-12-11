@@ -1,0 +1,112 @@
+.github/workflows/release.yml
+  s_31253bc556ed6d::t_d02e58b139bc28 137
+  s_31253bc556ed6d::t_9403d2c8204ccb 64-73,78,81,84-85
+  s_31253bc556ed6d::t_a44992e9b91cc7 32,97,99,127
+  s_31253bc556ed6d::t_a9ae85ed7d9d31 79-80,82-83,88
+crates/hosts-platform/src/macos.rs
+  s_31253bc556ed6d::t_cc918f5dc7fc70 147-148
+  s_31253bc556ed6d::t_5e43f506264a75 24-32,119-120,131-137,149-157,164-173
+  s_31253bc556ed6d::t_e12a1310db6167 15-18,37-44,48-54,158-159,162-163
+  s_31253bc556ed6d::t_d02e58b139bc28 121-130,138-146
+  s_31253bc556ed6d::t_b23dd508fc21da 160-161
+  s_31253bc556ed6d::t_5a0e4bea6deea3 1,5-6,8-11,13-14,21-22,33-36,45-47,55-59,73
+  s_31253bc556ed6d::t_68dcb04988b35b 174
+crates/hosts-desktop/Cargo.toml
+  s_31253bc556ed6d::t_75140c698e5224 9
+crates/hosts-helper/src/bin/macos_session.rs
+  s_31253bc556ed6d::t_75140c698e5224 1-16
+crates/hosts-platform/tests/arguments.rs
+  s_31253bc556ed6d::t_f7c1cc2a6aeca5 6
+crates/xtask/src/main.rs
+  s_31253bc556ed6d::t_21f73f0b07894a 442
+  s_31253bc556ed6d::t_b38020f0ea7609 88,141,150,161,172,189-194
+  s_31253bc556ed6d::t_4f97afa0f7ea1b 232,239-246,248,252
+  s_31253bc556ed6d::t_5b07132880b502 543-546,560-563,574-575,584-589,670,674-676
+  s_31253bc556ed6d::t_c8260d270e6edc 569,572,578-581
+  s_31253bc556ed6d::t_97178d4ccac62a 195,677-678
+crates/hosts-helper/Cargo.toml
+  s_31253bc556ed6d::t_75140c698e5224 7-14
+crates/hosts-platform/src/lib.rs
+  s_31253bc556ed6d::t_e12a1310db6167 97-100,105-108,111-114
+  s_31253bc556ed6d::t_d8cfe13e84788d 74,82,92-96,101-104,109-110,115-119,142
+crates/hosts-platform/src/macos_session.sh
+  s_31253bc556ed6d::t_d02e58b139bc28 4
+  s_31253bc556ed6d::t_f452874728b613 19,21-22
+  s_31253bc556ed6d::t_2be67734e83a0f 1-3,5-18,20,23-29
+README.md
+  s_31253bc556ed6d::t_6db398642c29e5 18,20,22
+  s_31253bc556ed6d::t_3353e13f4396b4 16-17,19,21,23
+packaging/macos/build-dmg.sh
+  s_31253bc556ed6d::t_db6263bfee83b9 17,20-21,24
+  s_31253bc556ed6d::t_e60a01ee6122f8 35,38,48-49,51-53,64-65,71-73
+  s_31253bc556ed6d::t_3861046f4c92f2 1-16,18-19,22-23,25-34,36-37,39-47,50,66-70
+  s_31253bc556ed6d::t_fb7d1e20c290df 54,63
+  s_31253bc556ed6d::t_3b513aafea9b04 55-62
+docs/design_cn.md
+  s_31253bc556ed6d::t_016ec2145efdd4 37,42-62
+  s_31253bc556ed6d::t_1bd19f2078a468 63
+crates/hosts-platform/Cargo.toml
+  s_31253bc556ed6d::t_75140c698e5224 7-9
+crates/hosts-desktop/src/paths.rs
+  s_31253bc556ed6d::t_d8cfe13e84788d 66,186,189
+packaging/macos/MyHosts.svg
+  s_31253bc556ed6d::t_8f5db6ae2c9520 1-32
+docs/development_cn.md
+  s_31253bc556ed6d::t_04fbda51a44c8d 12,19-20,32,41,98
+  s_31253bc556ed6d::t_8603ac78f2ea13 130,143
+  s_31253bc556ed6d::t_549b4362a2e6c8 153-154,156-168,174-175,177-180,183-195,198-200,202,205-213,216-233
+  s_31253bc556ed6d::t_beb52c077e44d8 182,271
+  s_31253bc556ed6d::t_6007cf355c9d4b 265,267-269,275
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7270bac5b15e21d18e7141502b9d43bc2f23a46d",
+  "prompts": {},
+  "sessions": {
+    "s_31253bc556ed6d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25f02-16fc-7d43-bfd0-2b51cf780f4f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  },
+  "trace_turns": {
+    "t_016ec2145efdd4": 4,
+    "t_04fbda51a44c8d": 4,
+    "t_21f73f0b07894a": 12,
+    "t_2be67734e83a0f": 23,
+    "t_3353e13f4396b4": 4,
+    "t_3861046f4c92f2": 12,
+    "t_3b513aafea9b04": 23,
+    "t_48406b79312198": 4,
+    "t_4f97afa0f7ea1b": 12,
+    "t_549b4362a2e6c8": 4,
+    "t_5a0e4bea6deea3": 23,
+    "t_5b07132880b502": 12,
+    "t_5e43f506264a75": 23,
+    "t_6007cf355c9d4b": 4,
+    "t_6db398642c29e5": 23,
+    "t_75140c698e5224": 23,
+    "t_8603ac78f2ea13": 4,
+    "t_8f5db6ae2c9520": 12,
+    "t_9403d2c8204ccb": 12,
+    "t_a44992e9b91cc7": 12,
+    "t_a9ae85ed7d9d31": 12,
+    "t_b23dd508fc21da": 23,
+    "t_b38020f0ea7609": 12,
+    "t_beb52c077e44d8": 23,
+    "t_c8260d270e6edc": 12,
+    "t_cc918f5dc7fc70": 23,
+    "t_d02e58b139bc28": 23,
+    "t_d8cfe13e84788d": 23,
+    "t_db6263bfee83b9": 12,
+    "t_e12a1310db6167": 12,
+    "t_e60a01ee6122f8": 23,
+    "t_f452874728b613": 23,
+    "t_f7c1cc2a6aeca5": 23,
+    "t_fb7d1e20c290df": 23
+  }
+}
