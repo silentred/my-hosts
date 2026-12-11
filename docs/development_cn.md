@@ -95,7 +95,7 @@ cargo generate-lockfile --manifest-path crates/hosts-desktop/Cargo.toml
 cargo metadata --manifest-path crates/hosts-desktop/Cargo.toml --locked
 ```
 
-截至 2026-12-10，Apple Silicon macOS 上已使用 Rust 1.100.1 跑通五个非桌面包的测试、桌面端 50 项测试和 macOS E2E 脚本自检。桌面预览已启动过。本机缺少自动化运行器的辅助功能权限，原生 AX 交互仍待验证。DMG、内嵌 worker 和迁移流程需要在合入后记录新的完整验证证据。
+截至 2026-12-10，Apple Silicon macOS 上已使用 Rust 1.100.1 跑通五个非桌面包的测试、桌面端 50 项测试和 macOS E2E 脚本自检。桌面预览已启动过。本机缺少自动化运行器的辅助功能权限，原生 AX 交互仍待验证。DMG 和内嵌 worker 需要在合入后记录新的完整验证证据。
 
 ## 测试分层
 
@@ -197,40 +197,9 @@ rmdir "$mount_dir"
 
 当前 DMG 使用 ad hoc 签名，正式分发仍需 Developer ID 签名和 notarization。不要把 `e2e` feature 用于发行构建。
 
-#### 从旧 PKG 迁移
-
-旧 PKG 在 `/Applications/My Hosts.app` 留下相对符号链接。迁移前先退出应用，只在目标完全匹配旧安装器输出时删除该入口。
-
-```sh
-launch_entry='/Applications/My Hosts.app'
-expected_target='../Library/Application Support/My Hosts/My Hosts.app'
-
-if [ -L "$launch_entry" ] && [ "$(readlink "$launch_entry")" = "$expected_target" ]; then
-  rm "$launch_entry"
-elif [ -e "$launch_entry" ] || [ -L "$launch_entry" ]; then
-  echo '拒绝删除非预期的 Applications 项' >&2
-  exit 1
-fi
-```
-
-随后从 DMG 把新的真实应用拖入 `/Applications`。这个过程保留用户配置、应用备份和系统 Hosts。
-
-确认新版本正常后，旧的受保护 app 和 receipt 可以单独清理。下面的检查不会匹配符号链接，也不会修改 `Legacy My Hosts.app`。
-
-```sh
-old_app='/Library/Application Support/My Hosts/My Hosts.app'
-
-if [ -d "$old_app" ] && [ ! -L "$old_app" ] && \
-   [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' \
-        "$old_app/Contents/Info.plist" 2>/dev/null)" = 'com.my-hosts.desktop' ]; then
-  sudo rm -rf "$old_app"
-fi
-sudo pkgutil --forget com.my-hosts.installer
-```
-
 #### 卸载
 
-先退出应用，再删除真实的 `/Applications/My Hosts.app`。这会移除程序，并保留用户配置与当前系统 Hosts。用户数据清理属于单独操作，不能和卸载应用混在一起。
+先退出应用，再将 `/Applications/My Hosts.app` 移到废纸篓。这会移除程序，并保留用户配置与当前系统 Hosts。用户数据清理属于单独操作，不能和卸载应用混在一起。
 
 ### Linux
 
