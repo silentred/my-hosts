@@ -371,7 +371,7 @@ pub fn validate_installed_helper(path: &Path) -> Result<(u64, u64), AppError> {
             format!("cannot inspect installed helper: {error}"),
         )
     })?;
-    let descriptor =
+    let file_descriptor =
         descriptor(&file).map_err(|error| AppError::new("unsafe_helper", error.message))?;
     let mut administrators = well_known_sid(WIN_BUILTIN_ADMINISTRATORS_SID)
         .map_err(|error| AppError::new("unsafe_helper", error.to_string()))?;
@@ -380,17 +380,17 @@ pub fn validate_installed_helper(path: &Path) -> Result<(u64, u64), AppError> {
     let mut trusted_installer = trusted_installer_sid()
         .map_err(|error| AppError::new("unsafe_helper", error.to_string()))?;
     let privileged_owner = unsafe {
-        EqualSid(descriptor.owner, administrators.as_mut_ptr().cast()) != 0
-            || EqualSid(descriptor.owner, system.as_mut_ptr().cast()) != 0
-            || EqualSid(descriptor.owner, trusted_installer.as_mut_ptr()) != 0
+        EqualSid(file_descriptor.owner, administrators.as_mut_ptr().cast()) != 0
+            || EqualSid(file_descriptor.owner, system.as_mut_ptr().cast()) != 0
+            || EqualSid(file_descriptor.owner, trusted_installer.as_mut_ptr()) != 0
     };
     if !metadata.is_file()
         || metadata.file_attributes()
             & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
             != 0
         || !privileged_owner
-        || descriptor.unprivileged_can_write
-        || !descriptor.protected
+        || file_descriptor.unprivileged_can_write
+        || !file_descriptor.protected
     {
         return Err(AppError::new(
             "unsafe_helper",
