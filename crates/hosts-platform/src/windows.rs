@@ -65,7 +65,7 @@ pub(crate) fn authorize(helper: &Path, request: &Path) -> Result<(), AppError> {
         System::Threading::{GetExitCodeProcess, INFINITE, WaitForSingleObject},
         UI::{
             Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW},
-            WindowsAndMessaging::SW_SHOWNORMAL,
+            WindowsAndMessaging::SW_HIDE,
         },
     };
 
@@ -78,7 +78,7 @@ pub(crate) fn authorize(helper: &Path, request: &Path) -> Result<(), AppError> {
     execute.lpVerb = verb.as_ptr();
     execute.lpFile = file.as_ptr();
     execute.lpParameters = parameters.as_ptr();
-    execute.nShow = SW_SHOWNORMAL;
+    execute.nShow = SW_HIDE;
     if unsafe { ShellExecuteExW(&mut execute) } == 0 {
         let error = unsafe { GetLastError() };
         return if error == ERROR_CANCELLED {

@@ -116,6 +116,14 @@ jobs:
             if ($install.ExitCode -ne 0) { throw "Windows $scenario failed with exit code $($install.ExitCode)." }
           }
           $application = Join-Path $env:ProgramFiles 'My Hosts\my-hosts.exe'
+          $pe = [System.Reflection.PortableExecutable.PEReader]::new([IO.File]::OpenRead($application))
+          try {
+            if ($pe.PEHeaders.PEHeader.Subsystem -ne [System.Reflection.PortableExecutable.Subsystem]::WindowsGui) {
+              throw 'The installed desktop executable must use the Windows GUI subsystem.'
+            }
+          } finally {
+            $pe.Dispose()
+          }
           Add-Type -Name ShellIcons -Namespace MyHosts -MemberDefinition @'
           [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
           public static extern uint ExtractIconEx(string file, int index, System.IntPtr large, System.IntPtr small, uint count);
