@@ -35,6 +35,12 @@ fn main() -> std::process::ExitCode {
                 Err(error) => hosts_helper::report_error(&error),
             }
         }
+        Ok(entry::Mode::VerifyInstallation(path)) => {
+            match hosts_platform::validate_installed_application(&path) {
+                Ok(_) => std::process::ExitCode::SUCCESS,
+                Err(error) => hosts_helper::report_error(&error),
+            }
+        }
         Ok(entry::Mode::Privileged(path)) => match entry::run_privileged(&path) {
             Ok(()) => std::process::ExitCode::SUCCESS,
             Err(error) => hosts_helper::report_error(&error),

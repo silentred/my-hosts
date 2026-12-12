@@ -49,6 +49,18 @@ fn error_with_code(language: Language, error: &AppError) -> String {
     format!("{}: {}", error.code, messages::error_text(language, error))
 }
 
+fn error_details(language: Language, error: &AppError) -> String {
+    std::iter::once(error_with_code(language, error))
+        .chain(
+            error
+                .diagnostics
+                .iter()
+                .map(|diagnostic| diagnostic_line(language, diagnostic)),
+        )
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn line_count(language: Language, count: usize) -> String {
     match language {
         Language::English if count == 1 => "1 line".into(),
@@ -218,9 +230,6 @@ impl HostsDesktop {
             } else {
                 rgb(0xf4f1fa).into()
             })
-            .child(div().p_2().rounded_md().bg(cx.theme().accent).child(
-                Icon::new(gpui_kit::assets::IconName::Layers).text_color(cx.theme().primary),
-            ))
             .child(
                 v_flex()
                     .flex_1()
@@ -453,7 +462,7 @@ impl HostsDesktop {
         &self,
         session: &Session,
         key: &editor::DocumentKey,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let error = self.ui_error.as_ref().or_else(|| session.last_error());
         let language = self.language;
@@ -476,7 +485,8 @@ impl HostsDesktop {
                 .gap_1()
                 .text_sm()
                 .when_some(error, |panel, error| {
-                    let error_message = error_with_code(language, error);
+                    let error_message = error_details(language, error);
+                    let copy_tooltip = language.text("Copy error details", "复制错误详情");
                     panel.child(
                         v_flex()
                             .id("error-panel")
@@ -486,12 +496,34 @@ impl HostsDesktop {
                             .p_2()
                             .rounded_md()
                             .bg(cx.theme().danger.opacity(0.12))
-                            .child(error_message)
-                            .children(
-                                error
-                                    .diagnostics
-                                    .iter()
-                                    .map(|d| div().child(diagnostic_line(language, d))),
+                            .child(
+                                h_flex()
+                                    .items_start()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .id("error-details")
+                                            .test_support()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(SelectableText::new(
+                                                "error-details-text",
+                                                error_message.clone(),
+                                            )),
+                                    )
+                                    .child(
+                                        Button::new("copy-error")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::Copy)
+                                            .accessibility_label(copy_tooltip)
+                                            .tooltip(copy_tooltip)
+                                            .on_click(cx.listener(move |_, _, _, cx| {
+                                                cx.write_to_clipboard(ClipboardItem::new_string(
+                                                    error_message.clone(),
+                                                ));
+                                            })),
+                                    ),
                             ),
                     )
                 })
@@ -759,9 +791,9 @@ impl HostsDesktop {
 
 #[cfg(test)]
 mod localization_tests {
-    use hosts_core::AppError;
+    use hosts_core::{AppError, Diagnostic};
 
-    use super::{Language, error_with_code, line_count, mapping_count};
+    use super::{Language, error_details, error_with_code, line_count, mapping_count};
 
     #[test]
     fn english_counts_use_singular_and_plural_grammar() {
@@ -778,5 +810,24 @@ mod localization_tests {
             error_with_code(Language::English, &error),
             "authorization_cancelled: System authorization was cancelled. Your draft was kept."
         );
+    }
+
+    #[test]
+    fn error_details_include_diagnostics_and_preserve_raw_text() {
+        let error = AppError::with_diagnostics(
+            "unsafe_helper",
+            "failed <safety> & path",
+            vec![Diagnostic {
+                set_id: "local".into(),
+                line: 3,
+                message: "bad <entry>".into(),
+            }],
+        );
+        let details = error_details(Language::English, &error);
+
+        assert!(details.starts_with("unsafe_helper:"));
+        assert!(details.contains("Line 3:"));
+        assert!(details.contains("bad <entry>"));
+        assert!(details.contains("failed <safety> & path"));
     }
 }

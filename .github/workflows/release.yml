@@ -24,7 +24,7 @@ jobs:
             runner: windows-2022
             target: x86_64-pc-windows-msvc
             binary: hosts-desktop.exe
-            extension: zip
+            extension: exe
           - platform: darwin-arm64
             runner: macos-15
             target: aarch64-apple-darwin
@@ -87,12 +87,47 @@ jobs:
             --desktop "target/$TARGET/release/$BINARY" --target "$TARGET" \
             --out dist/stage --version "$VERSION" "${stage_args[@]}"
 
-      - name: Package Windows ZIP
+      - name: Package Windows installer
         if: runner.os == 'Windows'
-        working-directory: dist/stage
+        shell: pwsh
         run: |
-          7z a -tzip "../$ASSET" "My Hosts"
-          7z t "../$ASSET"
+          $sourceDir = Join-Path $env:GITHUB_WORKSPACE 'dist\stage\My Hosts'
+          $outputDir = Join-Path $env:GITHUB_WORKSPACE 'dist'
+          $outputBase = [IO.Path]::GetFileNameWithoutExtension($env:ASSET)
+          $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          $compilerArgs = @(
+            "/DAppVersion=$env:VERSION"
+            "/DSourceDir=$sourceDir"
+            "/DOutputDir=$outputDir"
+            "/DOutputBaseFilename=$outputBase"
+            'packaging\windows\MyHosts.iss'
+          )
+          & $compiler @compilerArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (-not (Test-Path -LiteralPath (Join-Path $outputDir $env:ASSET) -PathType Leaf)) { exit 1 }
+
+      - name: Verify Windows installation and authorization
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $installer = Join-Path $env:GITHUB_WORKSPACE "dist\$env:ASSET"
+          foreach ($scenario in @('install', 'reinstall')) {
+            $install = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-') -Wait -PassThru
+            if ($install.ExitCode -ne 0) { throw "Windows $scenario failed with exit code $($install.ExitCode)." }
+          }
+          $application = Join-Path $env:ProgramFiles 'My Hosts\my-hosts.exe'
+          Add-Type -Name ShellIcons -Namespace MyHosts -MemberDefinition @'
+          [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+          public static extern uint ExtractIconEx(string file, int index, System.IntPtr large, System.IntPtr small, uint count);
+          '@
+          if ([MyHosts.ShellIcons]::ExtractIconEx($application, -1, [IntPtr]::Zero, [IntPtr]::Zero, 0) -ne 1) {
+            throw 'Expected to find the My Hosts icon group in the installed executable.'
+          }
+          $authorization = Start-Process -FilePath $application -ArgumentList '--check-authorization' -Wait -PassThru -NoNewWindow
+          if ($authorization.ExitCode -ne 0) { exit $authorization.ExitCode }
+          $uninstaller = Join-Path $env:ProgramFiles 'My Hosts\unins000.exe'
+          $uninstall = Start-Process -FilePath $uninstaller -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART') -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { exit $uninstall.ExitCode }
 
       - name: Package macOS disk image
         if: runner.os == 'macOS'
@@ -123,7 +158,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          windows="my-hosts-$TAG-windows-amd64.zip"
+          windows="my-hosts-$TAG-windows-amd64.exe"
           macos="my-hosts-$TAG-darwin-arm64.dmg"
           test -s "assets/$windows" && test -s "assets/$macos" || exit 1
           if release=$(gh release view "$TAG" --json isDraft,assets); then
@@ -134,7 +169,7 @@ jobs:
             fi
           else
             gh release create "$TAG" --draft --verify-tag --title "My Hosts $TAG" --generate-notes \
-              --notes 'Windows AMD64 ZIP and macOS Apple Silicon DMG. The macOS app is ad hoc signed and has not been notarized.'
+              --notes 'Windows AMD64 installer and macOS Apple Silicon DMG. The Windows installer is unsigned. The macOS app is ad hoc signed and has not been notarized.'
           fi
           gh release upload "$TAG" "assets/$windows" "assets/$macos" --clobber
           gh release edit "$TAG" --draft=false

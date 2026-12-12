@@ -21,6 +21,10 @@ Open the Apple Silicon DMG, drag **My Hosts.app** onto **Applications**, then ej
 
 To uninstall, quit My Hosts and move it from Applications to the Trash. Your record sets and current system hosts file are preserved.
 
+## Install on Windows
+
+Run the Windows AMD64 installer and approve the administrator prompt. It installs My Hosts in the protected `Program Files\My Hosts` directory, which is required before the app can update the system hosts file. Use **Installed apps** in Windows Settings to uninstall it.
+
 ## Documentation
 
 - [Design and usage guide (Simplified Chinese)](docs/design_cn.md)

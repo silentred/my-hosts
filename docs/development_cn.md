@@ -126,7 +126,7 @@ bash scripts/testing/macos-e2e.sh
 
 | 平台 | Rust target | Runner | 发布文件 |
 | --- | --- | --- | --- |
-| Windows AMD64 | `x86_64-pc-windows-msvc` | `windows-2022` | `my-hosts-vX.Y.Z-windows-amd64.zip` |
+| Windows AMD64 | `x86_64-pc-windows-msvc` | `windows-2022` | `my-hosts-vX.Y.Z-windows-amd64.exe` |
 | macOS Apple Silicon | `aarch64-apple-darwin` | `macos-15` | `my-hosts-vX.Y.Z-darwin-arm64.dmg` |
 
 **试构建。** 工作流进入默认分支后，在 GitHub 的 **Actions → Build and release → Run workflow** 选择分支运行。两个包可从运行页的 Artifacts 下载。日常 push 和 PR 不触发发布。
@@ -140,7 +140,7 @@ git push origin v0.1.0
 
 只有推送形如 `v1.2.3` 的正式版本标签才触发发布流程。两个构建都会核对标签和包版本。两者都打包成功后，发布任务将文件上传到同名 Release 草稿，再公开发布。失败时可在 Actions 页面重跑该次任务，继续上传未完成的草稿。
 
-Windows ZIP 未签名。macOS DMG 中的应用使用 ad hoc 签名，尚未 Developer ID 签名或 notarize。Windows ZIP 内含可执行文件及第三方许可证。macOS DMG 包含 **My Hosts.app**、指向 `/Applications` 的快捷方式和 `/h` 应用图标。
+Windows 安装器未签名。macOS DMG 中的应用使用 ad hoc 签名，尚未 Developer ID 签名或 notarize。Windows 安装器将可执行文件和第三方许可证安装到受保护的 `%ProgramFiles%\My Hosts`。macOS DMG 包含 **My Hosts.app**、指向 `/Applications` 的快捷方式和 `/h` 应用图标。
 
 ## Staging 与打包
 
@@ -227,7 +227,27 @@ dpkg-deb --root-owner-group --build \
 
 ### Windows
 
-Windows staging 生成 `dist/stage/<target>/My Hosts/`，其中包含 `my-hosts.exe` 和第三方许可证。正式安装器需要把目录放入 `%ProgramFiles%`，建立 Administrators/SYSTEM 所有且普通用户不可写的 DACL，并完成发布者签名。安装器选型、ACL 实现和受保护安装测试仍是发布前工作。
+Windows staging 生成 `dist/stage/My Hosts/`，其中包含 `my-hosts.exe` 和第三方许可证。Inno Setup 6 随后生成需要管理员权限的安装器，把目录固定在 `%ProgramFiles%`。未知的预存目录会被拒绝。重复安装或升级只接受登记在系统卸载项中且通过现有路径、owner 和 DACL 校验的安装。安装后，应用目录和可执行文件的 owner 与 DACL 会固定为 Administrators/SYSTEM 可写、Users 只读执行且禁止继承。发布前仍需完成发布者签名。
+
+在 Windows PowerShell 中使用新的 `dist/stage` 目录构建安装器。
+
+```powershell
+$target = 'x86_64-pc-windows-msvc'
+$env:CARGO_TARGET_DIR = Join-Path $PWD 'target'
+cargo build --manifest-path crates/hosts-desktop/Cargo.toml --locked --release --target $target
+cargo run --manifest-path crates/xtask/Cargo.toml --locked -- stage `
+  --desktop "target/$target/release/hosts-desktop.exe" --target $target `
+  --out dist/stage --version 0.1.0
+
+$sourceDir = (Resolve-Path 'dist/stage/My Hosts').Path
+$outputDir = (Resolve-Path 'dist').Path
+& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" `
+  '/DAppVersion=0.1.0' "/DSourceDir=$sourceDir" "/DOutputDir=$outputDir" `
+  '/DOutputBaseFilename=my-hosts-v0.1.0-windows-amd64' `
+  'packaging/windows/MyHosts.iss'
+```
+
+运行生成的安装器并批准管理员提示。安装完成后，从开始菜单启动 **My Hosts**。安装器会出现在 Windows 设置的 **Installed apps** 中，并提供正常卸载入口。发布工作流会静默安装产物，运行 `my-hosts.exe --check-authorization` 验证受保护路径和授权会话，再执行卸载。
 
 ## 安装与授权安全边界
 

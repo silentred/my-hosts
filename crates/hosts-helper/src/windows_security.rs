@@ -359,12 +359,7 @@ pub fn validate_installed_helper(path: &Path) -> Result<(u64, u64), AppError> {
         .share_mode(FILE_SHARE_READ | FILE_SHARE_DELETE)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
-        .map_err(|error| {
-            AppError::new(
-                "unsafe_helper",
-                format!("cannot safely open installed helper: {error}"),
-            )
-        })?;
+        .map_err(|error| installed_helper_open_error(path, &error))?;
     let metadata = file.metadata().map_err(|error| {
         AppError::new(
             "unsafe_helper",
@@ -373,22 +368,11 @@ pub fn validate_installed_helper(path: &Path) -> Result<(u64, u64), AppError> {
     })?;
     let file_descriptor =
         descriptor(&file).map_err(|error| AppError::new("unsafe_helper", error.message))?;
-    let mut administrators = well_known_sid(WIN_BUILTIN_ADMINISTRATORS_SID)
-        .map_err(|error| AppError::new("unsafe_helper", error.to_string()))?;
-    let mut system = well_known_sid(WIN_LOCAL_SYSTEM_SID)
-        .map_err(|error| AppError::new("unsafe_helper", error.to_string()))?;
-    let mut trusted_installer = trusted_installer_sid()
-        .map_err(|error| AppError::new("unsafe_helper", error.to_string()))?;
-    let privileged_owner = unsafe {
-        EqualSid(file_descriptor.owner, administrators.as_mut_ptr().cast()) != 0
-            || EqualSid(file_descriptor.owner, system.as_mut_ptr().cast()) != 0
-            || EqualSid(file_descriptor.owner, trusted_installer.as_mut_ptr()) != 0
-    };
     if !metadata.is_file()
         || metadata.file_attributes()
             & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
             != 0
-        || !privileged_owner
+        || !file_descriptor.privileged_owner
         || file_descriptor.unprivileged_can_write
         || !file_descriptor.protected
     {
@@ -425,11 +409,17 @@ pub fn validate_installed_helper(path: &Path) -> Result<(u64, u64), AppError> {
         })?;
         let ancestor_descriptor = descriptor(&directory_file)
             .map_err(|error| AppError::new("unsafe_helper", error.message))?;
+        let volume_root = directory.parent().is_none();
         if !ancestor_metadata.is_dir()
             || ancestor_metadata.file_attributes()
                 & windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT
                 != 0
-            || ancestor_descriptor.unprivileged_can_write
+            || !ancestor_descriptor.privileged_owner
+            || if volume_root {
+                ancestor_descriptor.unprivileged_can_replace_child
+            } else {
+                ancestor_descriptor.unprivileged_can_write
+            }
         {
             return Err(AppError::new(
                 "unsafe_helper",
@@ -459,13 +449,32 @@ pub fn validate_installed_helper(path: &Path) -> Result<(u64, u64), AppError> {
     ))
 }
 
+fn installed_helper_open_error(path: &Path, error: &io::Error) -> AppError {
+    if error.kind() == io::ErrorKind::NotFound {
+        AppError::new(
+            "helper_not_installed",
+            format!(
+                "the protected application is not installed at {}; install My Hosts in Program Files before enabling a record set",
+                path.display()
+            ),
+        )
+    } else {
+        AppError::new(
+            "unsafe_helper",
+            format!("cannot safely open installed helper: {error}"),
+        )
+    }
+}
+
 struct DescriptorFacts {
     _allocation: LocalAllocation,
     owner: *mut Sid,
+    privileged_owner: bool,
     owner_can_write: bool,
     administrators_can_read: bool,
     non_owner_can_write: bool,
     unprivileged_can_write: bool,
+    unprivileged_can_replace_child: bool,
     protected: bool,
 }
 
@@ -522,6 +531,11 @@ fn descriptor(file: &File) -> Result<DescriptorFacts, AppError> {
         ));
     }
     let classification = classify_windows_aces(&ace_facts)?;
+    let privileged_owner = unsafe {
+        EqualSid(owner, administrators.as_mut_ptr().cast()) != 0
+            || EqualSid(owner, system.as_mut_ptr().cast()) != 0
+            || EqualSid(owner, trusted_installer.as_mut_ptr()) != 0
+    };
     let mut control = 0;
     let mut revision = 0;
     if unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) } == 0 {
@@ -536,10 +550,12 @@ fn descriptor(file: &File) -> Result<DescriptorFacts, AppError> {
     Ok(DescriptorFacts {
         _allocation: allocation,
         owner,
+        privileged_owner,
         owner_can_write: classification.owner_can_write,
         administrators_can_read: classification.administrators_can_read,
         non_owner_can_write: classification.non_owner_can_write,
         unprivileged_can_write: classification.unprivileged_can_write,
+        unprivileged_can_replace_child: classification.unprivileged_can_replace_child,
         protected: control & SE_DACL_PROTECTED != 0,
     })
 }
@@ -742,7 +758,18 @@ mod tests {
 
             let facts = descriptor(file.as_file()).unwrap();
             assert!(facts.unprivileged_can_write);
+            assert!(!facts.privileged_owner);
         }
+    }
+
+    #[test]
+    fn missing_installed_executable_has_an_actionable_error() {
+        let path = Path::new(r"C:\Program Files\My Hosts\my-hosts.exe");
+        let error = installed_helper_open_error(path, &io::Error::from(io::ErrorKind::NotFound));
+
+        assert_eq!(error.code, "helper_not_installed");
+        assert!(error.message.contains(path.to_str().unwrap()));
+        assert!(error.message.contains("Program Files"));
     }
 
     #[test]

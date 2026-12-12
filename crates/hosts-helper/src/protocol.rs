@@ -57,6 +57,7 @@ pub struct WindowsAclClassification {
     pub administrators_can_read: bool,
     pub non_owner_can_write: bool,
     pub unprivileged_can_write: bool,
+    pub unprivileged_can_replace_child: bool,
 }
 
 pub fn classify_windows_aces(
@@ -95,25 +96,32 @@ pub fn classify_windows_aces(
             WindowsAcePrincipal::Other => {
                 classification.non_owner_can_write |= can_write;
                 classification.unprivileged_can_write |= can_write;
+                classification.unprivileged_can_replace_child |=
+                    windows_mask_allows_child_replacement(ace.access_mask);
             }
         }
     }
     Ok(classification)
 }
 
-fn windows_mask_allows_mutation(mask: u32) -> bool {
-    const MUTATION_RIGHTS: u32 = 0x1000_0000 // GENERIC_ALL
-        | 0x4000_0000 // GENERIC_WRITE
-        | 0x0000_0002 // FILE_WRITE_DATA
-        | 0x0000_0004 // FILE_APPEND_DATA
-        | 0x0000_0010 // FILE_WRITE_EA
-        | 0x0000_0040 // FILE_DELETE_CHILD
-        | 0x0000_0100 // FILE_WRITE_ATTRIBUTES
-        | 0x0001_0000 // DELETE
-        | 0x0004_0000 // WRITE_DAC
-        | 0x0008_0000; // WRITE_OWNER
-    mask & MUTATION_RIGHTS != 0
+fn windows_mask_allows_child_replacement(mask: u32) -> bool {
+    mask & (WINDOWS_MUTATION_RIGHTS & !(0x0000_0002 | 0x0000_0004)) != 0
 }
+
+fn windows_mask_allows_mutation(mask: u32) -> bool {
+    mask & WINDOWS_MUTATION_RIGHTS != 0
+}
+
+const WINDOWS_MUTATION_RIGHTS: u32 = 0x1000_0000 // GENERIC_ALL
+    | 0x4000_0000 // GENERIC_WRITE
+    | 0x0000_0002 // FILE_WRITE_DATA or FILE_ADD_FILE
+    | 0x0000_0004 // FILE_APPEND_DATA or FILE_ADD_SUBDIRECTORY
+    | 0x0000_0010 // FILE_WRITE_EA
+    | 0x0000_0040 // FILE_DELETE_CHILD
+    | 0x0000_0100 // FILE_WRITE_ATTRIBUTES
+    | 0x0001_0000 // DELETE
+    | 0x0004_0000 // WRITE_DAC
+    | 0x0008_0000; // WRITE_OWNER
 
 pub fn validate_windows_request_parent(
     is_directory: bool,

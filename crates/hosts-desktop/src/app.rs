@@ -3,6 +3,7 @@ use std::{fs, path::PathBuf, time::Duration};
 #[cfg(not(feature = "e2e"))]
 use std::cell::RefCell;
 
+use gpui_kit::base::SelectableText;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
@@ -14,10 +15,10 @@ use gpui_kit::component::{
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyBinding, ParentElement, Render, Role, StatefulInteractiveElement, Styled,
-    Subscription, Task, TestSupportExt as _, Window, WindowBounds, WindowOptions, actions, div, px,
-    relative, size,
+    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, FocusHandle, Focusable,
+    InteractiveElement, IntoElement, KeyBinding, ParentElement, Render, Role,
+    StatefulInteractiveElement, Styled, Subscription, Task, TestSupportExt as _, Window,
+    WindowBounds, WindowOptions, actions, div, px, relative, size,
 };
 use hosts_core::{AppError, CommandEnvelope, HostsAccess, Store};
 #[cfg(not(feature = "e2e"))]
@@ -1031,8 +1032,8 @@ mod tests {
     };
 
     use gpui_kit::{
-        Bounds, EntityId, Point, TestAppContext, VisualTestContext, WindowHandle,
-        test::TestWindowExt as _,
+        Bounds, EntityId, Modifiers, MouseButton, Point, TestAppContext, VisualTestContext,
+        WindowHandle, base::TextSelection, test::TestWindowExt as _,
     };
 
     use super::*;
@@ -1496,8 +1497,46 @@ mod tests {
             assert!(label.contains("测试工作区"));
             assert!(label.contains("fixture apply failed"));
             assert_eq!(window.find("error-panel").role(), Some(Role::Alert));
+            assert_eq!(window.find("copy-error").label(), Some("复制错误详情"));
+            window.click("copy-error", cx);
         })
         .unwrap();
+        cx.update(|cx| {
+            let copied = cx.read_from_clipboard().unwrap().text().unwrap();
+            assert!(copied.starts_with("fixture_apply_failed:"));
+            assert!(copied.contains("fixture apply failed"));
+        });
+
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        visual.run_until_parked();
+        let bounds = visual.update(|window, cx| {
+            window.draw(cx).clear(cx);
+            window.find("error-details").bounds()
+        });
+        let start = Point::new(bounds.left() + px(2.), bounds.top() + px(7.));
+        let end = Point::new(bounds.left() + px(100.), bounds.top() + px(7.));
+        visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        visual.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+        visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        visual.update(|window, cx| window.draw(cx).clear(cx));
+
+        let selected = visual.update(TextSelection::selected_text);
+        assert!(!selected.is_empty());
+        assert!(selected.len() < "fixture_apply_failed: fixture apply failed".len());
+        visual.update(|_, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string("not copied".into()));
+        });
+        visual.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-c"
+        } else {
+            "ctrl-c"
+        });
+        assert_eq!(
+            visual.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap()),
+            selected
+        );
     }
 
     #[gpui_kit::test]

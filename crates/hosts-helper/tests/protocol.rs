@@ -245,6 +245,40 @@ fn windows_ace_classifier_trusts_only_explicit_trusted_installer() {
 }
 
 #[test]
+fn windows_ancestor_classifier_allows_creation_but_rejects_child_replacement() {
+    for access_mask in [0x0000_0002, 0x0000_0004] {
+        let classification = classify_windows_aces(&[WindowsAceFacts {
+            principal: WindowsAcePrincipal::Other,
+            access_mask,
+            kind: WindowsAceKind::AccessAllowed,
+            inherit_only: false,
+        }])
+        .unwrap();
+        assert!(classification.unprivileged_can_write);
+        assert!(!classification.unprivileged_can_replace_child);
+    }
+
+    for access_mask in [
+        0x4000_0000,
+        0x0000_0010,
+        0x0000_0040,
+        0x0000_0100,
+        0x0001_0000,
+        0x0004_0000,
+        0x0008_0000,
+    ] {
+        let classification = classify_windows_aces(&[WindowsAceFacts {
+            principal: WindowsAcePrincipal::Other,
+            access_mask,
+            kind: WindowsAceKind::AccessAllowed,
+            inherit_only: false,
+        }])
+        .unwrap();
+        assert!(classification.unprivileged_can_replace_child);
+    }
+}
+
+#[test]
 fn windows_ace_classifier_rejects_unsupported_access_granting_aces() {
     let error = classify_windows_aces(&[WindowsAceFacts {
         principal: WindowsAcePrincipal::Other,
