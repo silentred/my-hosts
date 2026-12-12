@@ -1,0 +1,26 @@
+crates/hosts-platform/src/windows.rs
+  s_31253bc556ed6d::t_5e1131d1a367bd 68,81
+.github/workflows/release.yml
+  s_31253bc556ed6d::t_5e1131d1a367bd 119-126
+crates/hosts-desktop/src/main.rs
+  s_31253bc556ed6d::t_5e1131d1a367bd 1-2
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1e34a0c84f3cc9c0b617e84a92bdd47728989941",
+  "prompts": {},
+  "sessions": {
+    "s_31253bc556ed6d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25f02-16fc-7d43-bfd0-2b51cf780f4f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  },
+  "trace_turns": {
+    "t_5e1131d1a367bd": 34
+  }
+}
