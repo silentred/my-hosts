@@ -1,0 +1,132 @@
+crates/hosts-desktop/build.rs
+  s_31253bc556ed6d::t_7d7f355105fa75 10-11
+  s_31253bc556ed6d::t_a98cac5d3578f7 6-9
+  s_31253bc556ed6d::t_76d67f54365787 1-5,12-13
+crates/hosts-desktop/src/entry.rs
+  s_31253bc556ed6d::t_08a86d405496a5 11,22-26,61,68-69,72
+  s_31253bc556ed6d::t_7ec097192d7cfc 63-67
+  s_31253bc556ed6d::t_b1756b8887089f 73
+  s_31253bc556ed6d::t_302159cbfc7bd3 27,62
+.github/workflows/release.yml
+  s_31253bc556ed6d::t_874794e1f5147a 92,94-96,103,106-107,111,113,118,126-130,172
+  s_31253bc556ed6d::t_3b068c75b675f1 97-102,104-105
+  s_31253bc556ed6d::t_49cae40da3fbce 114-117,124
+  s_31253bc556ed6d::t_3be3e11eca9336 119-123,125
+  s_31253bc556ed6d::t_f8fc5396f354c8 27,90,108-110,112,161
+crates/hosts-helper/src/windows_security.rs
+  s_31253bc556ed6d::t_41163c356ce08e 477,558
+  s_31253bc556ed6d::t_302159cbfc7bd3 375
+  s_31253bc556ed6d::t_8077b3649a43b0 412,417-422,472,534-538,553
+  s_31253bc556ed6d::t_7ec46c5488f545 362,452-466,773
+  s_31253bc556ed6d::t_cf3c69d792706e 761,765-772
+  s_31253bc556ed6d::t_8223f68a997e88 467-468,774
+docs/development_cn.md
+  s_31253bc556ed6d::t_f8fc5396f354c8 129,143
+  s_31253bc556ed6d::t_4afa9e69252919 236
+  s_31253bc556ed6d::t_32784cfebc39ab 230
+  s_31253bc556ed6d::t_a103a32801ffc1 232-235,237-250
+  s_31253bc556ed6d::t_0af850ebd482e8 231
+crates/hosts-helper/tests/protocol.rs
+  s_31253bc556ed6d::t_8077b3649a43b0 261-269
+  s_31253bc556ed6d::t_41163c356ce08e 248-260,270-280
+  s_31253bc556ed6d::t_90e3bd792349bc 247
+crates/hosts-desktop/src/app/workspace.rs
+  s_31253bc556ed6d::t_7a88b13801ca76 52-63,488-489,499-503,507,513-518,520-526
+  s_31253bc556ed6d::t_cfb4b57e2d7775 506
+  s_31253bc556ed6d::t_1cbe9ed47ce240 796,816
+  s_31253bc556ed6d::t_6f069085f91df9 504-505,508-512,831
+  s_31253bc556ed6d::t_0b3c1acf78dc01 820-824
+  s_31253bc556ed6d::t_3d307bf92cd8de 465,519,817-819,825
+  s_31253bc556ed6d::t_55c352c79da7e8 794,814-815,826-830
+  s_31253bc556ed6d::t_0c6e66f9c592c7 832
+crates/hosts-desktop/src/main.rs
+  s_31253bc556ed6d::t_302159cbfc7bd3 40-43
+  s_31253bc556ed6d::t_4afa9e69252919 38-39
+README.md
+  s_31253bc556ed6d::t_c35874490caee5 24-27
+crates/hosts-desktop/Cargo.toml
+  s_31253bc556ed6d::t_0b538d5ba6b396 21
+  s_31253bc556ed6d::t_76d67f54365787 22-23
+crates/hosts-helper/src/protocol.rs
+  s_31253bc556ed6d::t_302159cbfc7bd3 108-110,112,115-124
+  s_31253bc556ed6d::t_41163c356ce08e 60,99-100,107
+  s_31253bc556ed6d::t_7a96ac5e14750c 125
+docs/design_cn.md
+  s_31253bc556ed6d::t_732c25f0de7964 26-27
+crates/hosts-desktop/src/app.rs
+  s_31253bc556ed6d::t_1cbe9ed47ce240 6,1036
+  s_31253bc556ed6d::t_3cb6d02b50bf4a 18,20-21
+  s_31253bc556ed6d::t_39b43beaf2611b 19,1035
+  s_31253bc556ed6d::t_970eefd93f55b1 1509-1524,1526-1539
+  s_31253bc556ed6d::t_f179106dcbcec6 1500
+  s_31253bc556ed6d::t_322a12463c7eae 1525
+  s_31253bc556ed6d::t_55c352c79da7e8 1501,1504-1508
+crates/hosts-desktop/resources/windows/MyHosts.rc
+  s_31253bc556ed6d::t_76d67f54365787 1
+packaging/windows/MyHosts.iss
+  s_31253bc556ed6d::t_4afa9e69252919 63-64
+  s_31253bc556ed6d::t_874794e1f5147a 1-12,22,44-45,49-52
+  s_31253bc556ed6d::t_f8c2cff36f5d0d 31
+  s_31253bc556ed6d::t_f8fc5396f354c8 13-21,23-30,32-36,38-43,48,69-86,88,90,95-96
+  s_31253bc556ed6d::t_302159cbfc7bd3 37,46-47,53-62,65-68,92,94
+  s_31253bc556ed6d::t_a38bf830e93399 87,89,91,93
+crates/hosts-desktop/Cargo.lock
+  s_31253bc556ed6d::t_6f99cf63b559f4 3414
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2db9cf4faac2b6c87c937bcf5f4cf7017fa2a582",
+  "prompts": {},
+  "sessions": {
+    "s_31253bc556ed6d": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a25f02-16fc-7d43-bfd0-2b51cf780f4f",
+        "model": "gpt-6.2-astra"
+      },
+      "human_author": "shenmu.wy <shenmu.wy@antfin.com>"
+    }
+  },
+  "trace_turns": {
+    "t_08a86d405496a5": 32,
+    "t_0b3c1acf78dc01": 2,
+    "t_0b538d5ba6b396": 2,
+    "t_1cbe9ed47ce240": 2,
+    "t_302159cbfc7bd3": 2,
+    "t_322a12463c7eae": 32,
+    "t_32784cfebc39ab": 2,
+    "t_39b43beaf2611b": 2,
+    "t_3b068c75b675f1": 2,
+    "t_3be3e11eca9336": 32,
+    "t_3cb6d02b50bf4a": 2,
+    "t_3d307bf92cd8de": 2,
+    "t_41163c356ce08e": 2,
+    "t_49cae40da3fbce": 32,
+    "t_4afa9e69252919": 32,
+    "t_55c352c79da7e8": 2,
+    "t_6f069085f91df9": 2,
+    "t_732c25f0de7964": 32,
+    "t_76d67f54365787": 2,
+    "t_7a88b13801ca76": 2,
+    "t_7d7f355105fa75": 2,
+    "t_7ec097192d7cfc": 32,
+    "t_7ec46c5488f545": 2,
+    "t_8077b3649a43b0": 2,
+    "t_874794e1f5147a": 2,
+    "t_970eefd93f55b1": 2,
+    "t_a103a32801ffc1": 2,
+    "t_a38bf830e93399": 32,
+    "t_a98cac5d3578f7": 2,
+    "t_b1756b8887089f": 2,
+    "t_bd0e569f16d888": 2,
+    "t_c35874490caee5": 2,
+    "t_cf3c69d792706e": 2,
+    "t_cfb4b57e2d7775": 2,
+    "t_ea4e96da4dd706": 32,
+    "t_f179106dcbcec6": 32,
+    "t_f5930ee477373f": 2,
+    "t_f8c2cff36f5d0d": 32,
+    "t_f8fc5396f354c8": 2
+  }
+}
