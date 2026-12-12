@@ -17,7 +17,7 @@ My Hosts targets **Windows**, **Linux (GNU)**, and **macOS** on both **x86_64** 
 
 ## Install on macOS
 
-Open the Apple Silicon DMG, drag **My Hosts.app** onto **Applications**, then eject the disk image. Launch My Hosts from Applications. The app is ad hoc signed and has not been notarized.
+Choose `darwin-arm64` for Apple Silicon or `darwin-amd64` for Intel. Open the DMG, drag **My Hosts.app** onto **Applications**, then eject the disk image. Launch My Hosts from Applications. The app is ad hoc signed and has not been notarized.
 
 To uninstall, quit My Hosts and move it from Applications to the Trash. Your record sets and current system hosts file are preserved.
 

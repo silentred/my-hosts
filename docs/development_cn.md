@@ -8,7 +8,7 @@
 - Rust edition 为 2024。
 - 桌面 GUI 使用 gpui-kit 0.12.0，固定到提交 `0cd3867e6f44e39b164b1eeb802a1fc970689b75`。
 - 每个 crate 独立维护清单和 lockfile。常规命令应通过 `--manifest-path` 指定包，并使用 `--locked`。
-- 产品目标覆盖 Windows、Linux 和 macOS 的 x86_64、arm64。本版自动发布 Windows AMD64 和 macOS arm64。
+- 产品目标覆盖 Windows、Linux 和 macOS 的 x86_64、arm64。本版自动发布 Windows AMD64、macOS Intel 和 macOS Apple Silicon 版本。
 - macOS DMG 中只有一个应用 bundle。GUI 构建时内嵌单独编译的固定用途 session worker，不安装常驻 helper 或系统服务。
 
 ## 组件职责
@@ -122,14 +122,15 @@ bash scripts/testing/macos-e2e.sh
 
 ## GitHub Release
 
-[Build and release](../.github/workflows/release.yml) 使用 GitHub 托管 runner 并行构建两个原生发行包。
+[Build and release](../.github/workflows/release.yml) 使用 GitHub 托管 runner 并行构建三个原生发行包。
 
 | 平台 | Rust target | Runner | 发布文件 |
 | --- | --- | --- | --- |
 | Windows AMD64 | `x86_64-pc-windows-msvc` | `windows-2022` | `my-hosts-vX.Y.Z-windows-amd64.exe` |
 | macOS Apple Silicon | `aarch64-apple-darwin` | `macos-15` | `my-hosts-vX.Y.Z-darwin-arm64.dmg` |
+| macOS Intel | `x86_64-apple-darwin` | `macos-15-intel` | `my-hosts-vX.Y.Z-darwin-amd64.dmg` |
 
-**试构建。** 工作流进入默认分支后，在 GitHub 的 **Actions → Build and release → Run workflow** 选择分支运行。两个包可从运行页的 Artifacts 下载。日常 push 和 PR 不触发发布。
+**试构建。** 在 GitHub 的 **Actions → Build and release → Run workflow** 选择分支运行。各平台的安装包可从运行页的 Artifacts 下载。日常分支 push 和 PR 不触发发布。
 
 **正式发布。** 在要发布的提交中确认 `crates/hosts-desktop/Cargo.toml` 的包版本，并确保该提交已包含此工作流。以包版本 `0.1.0` 为例，在该提交上创建并推送标签：
 
@@ -138,7 +139,7 @@ git tag -a v0.1.0 -m 'My Hosts v0.1.0'
 git push origin v0.1.0
 ```
 
-只有推送形如 `v1.2.3` 的正式版本标签才触发发布流程。两个构建都会核对标签和包版本。两者都打包成功后，发布任务将文件上传到同名 Release 草稿，再公开发布。失败时可在 Actions 页面重跑该次任务，继续上传未完成的草稿。
+只有推送形如 `v1.2.3` 的正式版本标签才触发发布流程。每个构建都会核对标签和包版本。全部打包成功后，发布任务将三个安装包上传到同名 Release 草稿，再公开发布。失败时可在 Actions 页面重跑该次任务，继续上传未完成的草稿。
 
 Windows 安装器未签名。macOS DMG 中的应用使用 ad hoc 签名，尚未 Developer ID 签名或 notarize。Windows 安装器将可执行文件和第三方许可证安装到受保护的 `%ProgramFiles%\My Hosts`。macOS DMG 包含 **My Hosts.app**、指向 `/Applications` 的快捷方式和 `/h` 应用图标。
 

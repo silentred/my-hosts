@@ -30,6 +30,11 @@ jobs:
             target: aarch64-apple-darwin
             binary: hosts-desktop
             extension: dmg
+          - platform: darwin-amd64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            binary: hosts-desktop
+            extension: dmg
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -160,24 +165,31 @@ jobs:
           path: assets
           merge-multiple: true
 
-      - name: Publish both packages
+      - name: Publish Windows and macOS packages
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          windows="my-hosts-$TAG-windows-amd64.exe"
-          macos="my-hosts-$TAG-darwin-arm64.dmg"
-          test -s "assets/$windows" && test -s "assets/$macos" || exit 1
+          packages=(
+            "my-hosts-$TAG-windows-amd64.exe"
+            "my-hosts-$TAG-darwin-arm64.dmg"
+            "my-hosts-$TAG-darwin-amd64.dmg"
+          )
+          for package in "${packages[@]}"; do
+            if [[ ! -s "assets/$package" ]]; then
+              echo "::error::Missing or empty release package: $package"
+              exit 1
+            fi
+          done
           if release=$(gh release view "$TAG" --json isDraft,assets); then
             if [[ $(jq -r '.isDraft' <<< "$release") == false ]]; then
-              jq -e --arg win "$windows" --arg mac "$macos" \
-                '([.assets[].name] | contains([$win, $mac]))' <<< "$release"
+              jq -e --args '($ARGS.positional - [.assets[].name]) == []' "${packages[@]}" <<< "$release"
               exit
             fi
           else
             gh release create "$TAG" --draft --verify-tag --title "My Hosts $TAG" --generate-notes \
-              --notes 'Windows AMD64 installer and macOS Apple Silicon DMG. The Windows installer is unsigned. The macOS app is ad hoc signed and has not been notarized.'
+              --notes 'Windows AMD64 installer and macOS disk images for Apple Silicon (darwin-arm64) and Intel (darwin-amd64). The Windows installer is unsigned. The macOS apps are ad hoc signed and have not been notarized.'
           fi
-          gh release upload "$TAG" "assets/$windows" "assets/$macos" --clobber
+          gh release upload "$TAG" "${packages[@]/#/assets/}" --clobber
           gh release edit "$TAG" --draft=false

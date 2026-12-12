@@ -43,7 +43,7 @@ My Hosts 把可编辑的 Hosts 规则组织成**记录集**。左侧选择记录
 
 ## macOS 安装与卸载
 
-macOS Apple Silicon 发布文件为 DMG。磁盘映像中包含带 `/h` 图标的 **My Hosts.app** 和 **Applications** 快捷方式。打开 DMG 后，把应用拖到 **Applications**，再从 `/Applications/My Hosts.app` 启动。
+Apple Silicon Mac 请下载 `darwin-arm64` 版 DMG，Intel Mac 请下载 `darwin-amd64` 版。打开 DMG 后，把带 `/h` 图标的 **My Hosts.app** 拖到 **Applications**，再从 `/Applications/My Hosts.app` 启动。
 
 当前发布构建使用 ad hoc 签名，尚未 notarize。首次启动时，macOS 可能要求在“系统设置 → 隐私与安全性”中确认打开。应用放在 `/Applications` 即可运行。首次执行需要写入系统 Hosts 的操作时，系统才会请求管理员授权。
 
