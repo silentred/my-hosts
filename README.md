@@ -4,6 +4,8 @@
 
 My Hosts is a desktop app for managing your system's `hosts` file. Organize IPv4 and IPv6 mappings into record sets, switch sets on or off, and use their order to resolve conflicts.
 
+![My Hosts on macOS showing record set priorities and the System Hosts mapping table](docs/my-hosts.png)
+
 ## User workflow
 
 1. Open **System Hosts** to inspect your current mappings. On first launch, My Hosts backs up the original file.
